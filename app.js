@@ -57,10 +57,16 @@ function cover(t) {
   if (t.art) { if (!urls.has(t.id)) urls.set(t.id, URL.createObjectURL(t.art)); return urls.get(t.id); }
   return navigator.onLine ? t.artUrl || '' : '';
 }
+// إذا سيرفر الغلاف ما رد نجرب البديل، وإذا ماكو بديل يبقى الحرف
+document.addEventListener('error', e => {
+  const im = e.target; if (im.tagName !== 'IMG') return;
+  const [next, ...rest] = (im.dataset.alt || '').split(' ').filter(Boolean);
+  if (next) { im.dataset.alt = rest.join(' '); im.src = next; } else im.remove();
+}, true);
 const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 function art(t, cls = '') {
   const u = cover(t), h = hue((t?.artist || '') + (t?.album || t?.title || ''));
-  return `<span class="art ${cls}" style="--h:${h}"><i>${esc((t?.title || '♪').trim()[0] || '♪')}</i>${u ? `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+  return `<span class="art ${cls}" style="--h:${h}"><i>${esc((t?.title || '♪').trim()[0] || '♪')}</i>${u ? `<img src="${esc(u)}" alt="" loading="lazy" data-alt="${esc(t?.art ? '' : (t?.artAlt || []).join(' '))}">` : ''}</span>`;
 }
 
 /* ================= إشعار ================= */
@@ -391,6 +397,44 @@ const tile = (href, pic, name, sub) => `<a class="tile" href="${href}">${pic}<b 
 const mixPic = m => `<span class="mix" style="--a:${m.c[0]};--b:${m.c[1]}"><i></i><i></i><i></i><i></i></span>`;
 const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).slice(0, 4); return four.length === 4 ? `<span class="quad">${four.map(t => art(t)).join('')}</span>` : art(four[0] || { title: p.name, artist: p.id }, 'sq'); };
 
+/* ================= مقترحات الرئيسية ================= */
+const SHELVES = [
+  { name: 'رائجة هسه', get: () => src.trending('', 30) },
+  { name: 'نغمات عربية', get: () => src.searchAudius('arabic', { limit: 30 }) },
+  { name: 'راب وهيب هوب', g: 'Hip-Hop/Rap' }, { name: 'إلكترونيك ورقص', g: 'Electronic' }, { name: 'بوب', g: 'Pop' },
+  { name: 'هدوء ودراسة', g: 'Lo-Fi' }, { name: 'روك', g: 'Rock' },
+];
+let shelfCache = null, shelfAt = 0;
+function taste() {
+  const n = {};
+  for (const t of tracks.values()) { const g = src.knownGenre(t.genre); if (g) n[g] = (n[g] || 0) + (t.liked ? 3 : 1) + (t.plays || 0); }
+  return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]);
+}
+async function loadShelves() {
+  const mine = taste(), key = mine.join();
+  if (shelfCache?.key === key && Date.now() - shelfAt < 18e5) return shelfCache.list;
+  const want = [...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))];
+  const res = await Promise.allSettled(want.map(s => s.get ? s.get() : src.trending(s.g, 30))), seen = new Set(), list = [];
+  res.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return;
+    const a = shuffled(r.value.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
+    a.forEach(t => seen.add(t.id)); if (a.length > 2) list.push({ name: want[i].name, items: a });
+  });
+  if (!list.length) throw new Error('ما وصلت مقترحات');
+  shelfCache = { key, list }; shelfAt = Date.now(); return list;
+}
+const cardHTML = t => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
+async function fillShelves() {
+  const no = viewNo; let html;
+  try {
+    html = (await loadShelves()).map(s => {
+      const key = 'L' + ++listNo; if (no === viewNo) lists.set(key, { ids: s.items.map(t => t.id), shown: 0 });
+      known(s.items); return `<h2>${esc(s.name)}</h2><div class="shelf" data-list="${key}">${s.items.map(t => cardHTML(T(t.id))).join('')}</div>`;
+    }).join('');
+  } catch { html = empty(navigator.onLine ? 'المقترحات ما وصلت' : 'المقترحات تحتاج إنترنت', navigator.onLine ? 'المصدر ما رد هسه.' : 'أغانيك المحمّلة تشتغل عادي.', btn('retry-sug', 'repeat', 'جرب مرة ثانية')); }
+  const box = $('#sug'); if (no === viewNo && box) box.innerHTML = html;
+}
+
 /* ================= الصفحات ================= */
 const view = $('#view'); let route = '', viewNo = 0, searchQ = '', searchTab = 'songs';
 function setView(html) { view.innerHTML = html; for (const ul of view.querySelectorAll('[data-list]')) fill(ul); }
@@ -406,8 +450,10 @@ const pages = {
       <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
       ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
+      <section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
       <h2>قوائم جاهزة حسب المزاج</h2><div class="tiles">${src.MIXES.map(m => tile('#mix/' + m.id, mixPic(m), m.name, 'تتجدد من فنانين مستقلين')).join('')}</div>
       ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
+    fillShelves();
   },
   search() {
     setView(`<form class="sbox" role="search">${ic('search')}<input id="q" type="search" dir="auto" placeholder="شنو تريد تسمع؟" value="${esc(searchQ)}" aria-label="بحث" autocomplete="off" enterkeyhint="search"></form>
@@ -545,6 +591,7 @@ const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').
 const acts = {
   play: (id, el) => { if (id === cur()?.id) return toggle(); return playList(lists.get(el.closest('[data-list]')?.dataset.list)?.ids || [id], id); },
   'play-all': () => playList(pageIds()), 'shuffle-all': () => playList(pageIds(), null, { shuffle: true }), 'dl-all': () => downloadMany(pageIds()),
+  'retry-sug': () => { $('#sug').innerHTML = '<p class="wait">جاي أجيب أغاني…</p>'; return fillShelves(); },
   toggle, next: () => step(1), prev: () => step(-1), like, 'like-cur': () => cur() && like(cur().id), download: id => { dlg.close(); return download(id); },
   shuffle: () => { prefs.shuffle = !prefs.shuffle; if (prefs.shuffle && queue.length) { const c = queue[pos]; queue = [c, ...shuffled(queue.filter(x => x !== c))]; pos = 0; } paintState(); savePrefs(); toast(prefs.shuffle ? 'التشغيل العشوائي شغال' : 'رجع الترتيب العادي'); },
   repeat: () => { prefs.repeat = { off: 'all', all: 'one', one: 'off' }[prefs.repeat]; paintState(); savePrefs(); toast({ off: 'التكرار مطفي', all: 'تكرار القائمة', one: 'تكرار هاي الأغنية' }[prefs.repeat]); },

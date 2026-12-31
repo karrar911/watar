@@ -16,6 +16,7 @@ const auTrack = t => ({
   genre: t.genre || '', tags: (t.tags || '').split(',').filter(Boolean),
   duration: t.duration || 0,
   artUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'] || '',
+  artAlt: (t.artwork?.mirrors || []).map(m => { try { return m + new URL(t.artwork['480x480']).pathname; } catch { return ''; } }).filter(Boolean),
   stream: `${AU}/tracks/${t.id}/stream?app_name=watar`,
   download: t.is_downloadable && !t.is_download_gated && t.access?.download
     ? `${AU}/tracks/${t.id}/download?original=true&app_name=watar` : '',

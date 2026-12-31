@@ -76,3 +76,11 @@ dialog{border:0;background:var(--bg2);color:var(--tx);border-radius:18px;padding
 .mix{filter:saturate(.45) brightness(.85)}
 #main,#pls{scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
 #player{background:var(--bg)}
+.shelf{display:flex;gap:12px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.card{position:relative;flex:0 0 168px;min-width:0;background:var(--bg2);border-radius:14px;scroll-snap-align:start}.card:hover{background:var(--bg3)}
+.card>button:first-child{display:block;width:100%;padding:12px;text-align:start}.card .art{width:100%;height:auto;aspect-ratio:1;font-size:2.2rem}
+.card b,.card small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card b{margin-top:10px;font-weight:600}.card small{padding-inline-end:34px}
+.card>.ib{position:absolute;bottom:4px;inset-inline-end:4px}.cp{position:absolute;top:20px;inset-inline-start:20px;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--acc);color:var(--on)}
+@media(max-width:800px){.card{flex-basis:142px}}
+.card b,.card small{text-align:right}.card small{padding:0 0 0 32px}
+.card>.ib{left:4px;right:auto}
