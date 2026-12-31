@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>وتر</title>
+<meta name="description" content="مشغّل موسيقى شخصي يشتغل بدون إنترنت">
+<meta name="theme-color" content="#121314">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="وتر">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="side">
+  <a class="brand" href="#home"><svg viewBox="0 0 40 24" aria-hidden="true"><path d="M2 12Q11 0 20 12T38 12"/><path d="M2 12Q11 24 20 12T38 12"/></svg>وتر</a>
+  <nav class="nav" aria-label="القائمة الرئيسية">
+    <a href="#home" data-nav="home" data-ic="home"><span>الرئيسية</span></a>
+    <a href="#search" data-nav="search" data-ic="search"><span>بحث</span></a>
+    <a href="#library" data-nav="library" data-ic="lib"><span>مكتبتي</span></a>
+    <a href="#liked" data-nav="liked" data-ic="heart"><span>اللايكات</span></a>
+    <a href="#downloads" data-nav="downloads" data-ic="down" class="wide"><span>بدون إنترنت</span></a>
+    <a href="#settings" data-nav="settings" data-ic="gear"><span>الإعدادات</span></a>
+  </nav>
+  <div class="pls-h"><b>بلاي ليستاتي</b><button class="ib" data-act="new-pl" data-ic="plus" aria-label="بلاي ليست جديدة"></button></div>
+  <div id="pls"></div>
+</aside>
+<main id="main"><p class="off">ماكو إنترنت. أغانيك المحمّلة تشتغل عادي.</p><div id="view"></div></main>
+
+<footer id="player" aria-label="المشغّل">
+  <button class="now-meta" data-act="sheet" aria-label="افتح المشغّل"></button>
+  <button class="ib like" data-act="like-cur" data-ic="heart" aria-label="لايك"></button>
+  <div class="ctl">
+    <button class="ib w" data-act="shuffle" data-ic="shuffle" aria-label="عشوائي"></button>
+    <button class="ib w" data-act="prev" data-ic="prev" aria-label="السابقة"></button>
+    <button class="playb" data-act="toggle"></button>
+    <button class="ib" data-act="next" data-ic="next" aria-label="التالية"></button>
+    <button class="ib w" data-act="repeat" data-ic="repeat" aria-label="تكرار"></button>
+  </div>
+  <div class="seekw" dir="ltr"><span class="t-cur">0:00</span><span class="seek"><canvas></canvas><input type="range" min="0" max="1000" value="0" aria-label="مكان الأغنية"></span><span class="t-end">0:00</span></div>
+  <div class="extra"><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع" title="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><label class="volw" data-ic="vol" dir="ltr"><input id="volume" type="range" min="0" max="1" step="0.01" aria-label="الصوت"></label></div>
+</footer>
+
+<section id="sheet" aria-label="تشغيل الآن" inert>
+  <button class="ib shut" data-act="sheet-close" data-ic="close" aria-label="إغلاق"></button>
+  <div class="stage"><div id="sheet-art"></div><video id="video" playsinline></video></div>
+  <div class="sh-info"><div class="now-meta"></div><button class="ib like" data-act="like-cur" data-ic="heart" aria-label="لايك"></button><button class="ib" data-act="menu-cur" data-ic="more" aria-label="خيارات"></button></div>
+  <div class="seekw" dir="ltr"><span class="t-cur">0:00</span><span class="seek"><canvas></canvas><input type="range" min="0" max="1000" value="0" aria-label="مكان الأغنية"></span><span class="t-end">0:00</span></div>
+  <div class="ctl"><button class="ib" data-act="shuffle" data-ic="shuffle" aria-label="عشوائي"></button><button class="ib" data-act="prev" data-ic="prev" aria-label="السابقة"></button><button class="playb" data-act="toggle"></button><button class="ib" data-act="next" data-ic="next" aria-label="التالية"></button><button class="ib" data-act="repeat" data-ic="repeat" aria-label="تكرار"></button></div>
+  <div class="ctl low"><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><button class="ib onlyvid" data-act="full" data-ic="video" aria-label="ملء الشاشة"></button></div>
+</section>
+
+<audio id="audio" preload="auto"></audio>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input id="files" type="file" accept="audio/*,video/*,.mp3,.flac,.m4a,.ogg,.opus,.wav,.mp4,.webm" multiple hidden>
+<input id="imp" type="file" accept=".json,.csv,application/json,text/csv" multiple hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>

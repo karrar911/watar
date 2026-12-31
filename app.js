@@ -1,0 +1,616 @@
+import * as db from './db.js';
+import { readTags, isAudio, isVideo, duration } from './tags.js';
+import * as src from './sources.js';
+
+/* ================= أدوات ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mmss = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+const mb = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
+const songs = n => n === 0 ? 'ما بيها أغاني' : n === 1 ? 'أغنية وحدة' : n === 2 ? 'أغنيتين' : n <= 10 ? `${n} أغاني` : `${n} أغنية`;
+const norm = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u0652]/g, '')
+  .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+  .replace(/[([](feat|ft|with|official|lyric|audio|video|remaster|hd|hq)[^)\]]*[)\]]/g, '')
+  .replace(/\s(feat|ft)\.?\s.*$/, '').replace(/\s-\s.*remaster.*$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const lead = a => norm(String(a || '').split(/,|&|;| x | feat\.? | ft\.? /i)[0]);
+const keyOf = t => norm(t.title) + '|' + lead(t.artist);
+const shuffled = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+const I = {
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  lib: '<path d="M5 4v16M10 4v16M14 5l5 14.5"/>',
+  heart: '<path d="M12 20S4 15 4 9.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 8 2.2C20 15 12 20 12 20z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/>',
+  play: '<path class="f" d="M8 5.2v13.6a.6.6 0 0 0 .9.5l10.6-6.8a.6.6 0 0 0 0-1L8.900 4.700a.6.6 0 0 0-.9.5z"/>',
+  pause: '<path class="f" d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z"/>',
+  next: '<path class="f" d="M5 5.500v13l9-6.500z"/><path d="M18 5v14"/>', prev: '<path class="f" d="M19 5.500v13L10 12z"/><path d="M6 5v14"/>',
+  shuffle: '<path d="M4 7h3.500l8 10H20M4 17h3.500l2-2.500M13.500 9.500l2-2.500H20M17.500 4.500L20 7l-2.500 2.500M17.500 14.500L20 17l-2.500 2.500"/>',
+  repeat: '<path d="M5 11V9a2.500 2.500 0 0 1 2.500-2.500H19M16.500 4L19 6.500 16.500 9M19 13v2a2.500 2.500 0 0 1-2.500 2.500H5M7.500 20L5 17.500 7.500 15"/>',
+  down: '<path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  more: '<path class="f" d="M6 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM12 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM18 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z"/>',
+  vol: '<path d="M4 10v4h3.500L12 18V6L7.500 10zM15.500 9a4.500 4.500 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
+  queue: '<path d="M4 6h16M4 11h16M4 16h9M17 14.500v5l3.500-2.500z"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  file: '<path d="M7 3.500h7L18.500 8v12.500H7zM14 3.500V8h4.500"/>', spark: '<path d="M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z"/>',
+  list: '<path d="M4 6h10M4 11h10M4 16h6M18 6v10.500"/><circle cx="15.800" cy="17" r="2.200"/>', moon: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5 7.500 7.500 0 1 0 19 14.500z"/>',
+  back: '<path d="M9 5l7 7-7 7"/>', video: '<path d="M4 6.500h11v11H4zM15 10.500l5-3v9l-5-3"/>',
+};
+const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+
+/* ================= البيانات ================= */
+const tracks = new Map();       // المكتبة المحفوظة
+const online = new Map();       // نتائج مؤقتة من الإنترنت
+let playlists = [];
+const prefs = { id: 'prefs', quality: 'best', autoplay: true, volume: 1, shuffle: false, repeat: 'off', videoSearch: false };
+const T = id => tracks.get(id) || online.get(id);
+const known = list => { for (const t of list) if (!tracks.has(t.id)) online.set(t.id, t); return list; };
+const save = t => { tracks.set(t.id, t); return db.put('tracks', t); };
+const savePrefs = () => db.put('meta', { ...prefs });
+const playable = t => t && (t.hasFile || (t.stream && navigator.onLine));
+const byNew = (a, b) => (b.addedAt || 0) - (a.addedAt || 0) || (a.ord || 0) - (b.ord || 0);
+const lib = () => [...tracks.values()].sort(byNew);
+const liked = () => [...tracks.values()].filter(t => t.liked).sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0) || (a.ord || 0) - (b.ord || 0));
+
+const urls = new Map();
+function cover(t) {
+  if (!t) return '';
+  if (t.art) { if (!urls.has(t.id)) urls.set(t.id, URL.createObjectURL(t.art)); return urls.get(t.id); }
+  return navigator.onLine ? t.artUrl || '' : '';
+}
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+function art(t, cls = '') {
+  const u = cover(t), h = hue((t?.artist || '') + (t?.album || t?.title || ''));
+  return `<span class="art ${cls}" style="--h:${h}"><i>${esc((t?.title || '♪').trim()[0] || '♪')}</i>${u ? `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+}
+
+/* ================= إشعار ================= */
+let toastT;
+function toast(msg, act) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>${act ? `<button data-act="${act[1]}" data-id="${esc(act[2] || '')}">${esc(act[0])}</button>` : ''}`;
+  el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), act ? 7000 : 3500);
+}
+const fail = e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'مساحة الجهاز ما تكفي. احذف ملفات محمّلة وجرب مرة ثانية.' : navigator.onLine ? e?.message || 'صار خطأ، جرب مرة ثانية' : 'ماكو إنترنت هسه. أغانيك المحمّلة تشتغل عادي.'); };
+
+/* ================= المشغّل ================= */
+const audio = $('#audio'), video = $('#video');
+let media = audio, queue = [], pos = -1, curUrl = '', loadNo = 0, sleepT = null, misses = 0;
+const cur = () => T(queue[pos]);
+
+async function playList(ids, start, { shuffle = false } = {}) {
+  let list = ids.filter(id => playable(T(id)));
+  if (start && !list.includes(start)) return needFile(start);
+  if (!list.length) return toast(ids.length ? 'أغاني هاي القائمة تحتاج ملفات. أضف ملفاتها من جهازك.' : 'القائمة فارغة');
+  if (shuffle || (prefs.shuffle && ids.length > 1)) { list = shuffled(list); if (start) list = [start, ...list.filter(x => x !== start)]; }
+  queue = list; pos = start ? list.indexOf(start) : 0; misses = 0;
+  await load(true);
+}
+function needFile(id) {
+  const t = T(id);
+  if (t?.stream || t?.source === 'audius' || t?.source === 'archive') return toast('هاي الأغنية مو محمّلة، وتحتاج إنترنت حتى تشتغل.');
+  toast(`«${t?.title}» بعدها بدون ملف`, ['أضف ملفها', 'attach', id]);
+}
+async function load(autoplay) {
+  const t = cur(), no = ++loadNo;
+  if (!t) return;
+  let url = t.stream;
+  if (t.hasFile) {
+    const f = await db.get('files', t.id);
+    if (no !== loadNo) return;
+    if (f) url = URL.createObjectURL(f.blob); else { t.hasFile = false; save(t); }
+  }
+  if (!url) return needFile(t.id);
+  audio.pause(); video.pause();
+  if (curUrl.startsWith('blob:')) URL.revokeObjectURL(curUrl);
+  const next = t.kind === 'video' ? video : audio;
+  if (next !== media) { media.removeAttribute('src'); media.load(); media = next; }
+  document.body.classList.toggle('is-video', t.kind === 'video');
+  curUrl = url; media.src = url; media.volume = prefs.volume;
+  paintPlayer(); markRows();
+  if (autoplay) media.play().catch(e => { if (e.name === 'NotAllowedError') toast('اضغط تشغيل حتى تبدأ'); });
+  if (tracks.has(t.id)) { t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); save(t).catch(fail); }
+  db.put('meta', { id: 'last', queue: queue.filter(x => tracks.has(x)).slice(0, 500), cur: t.id }).catch(() => {});
+  if ('mediaSession' in navigator) {
+    const u = cover(t);
+    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album, artwork: u ? [{ src: u, sizes: '512x512' }] : [{ src: 'icons/icon-512.png', sizes: '512x512' }] });
+  }
+}
+async function step(d, auto = false) {
+  if (!queue.length) return;
+  if (d < 0 && media.currentTime > 4) { media.currentTime = 0; return; }
+  if (auto && prefs.repeat === 'one') { media.currentTime = 0; media.play(); return; }
+  if (pos + d >= queue.length) {
+    if (prefs.repeat === 'all') pos = -1;
+    else if (prefs.autoplay && await extend()) { /* كمّلنا بأغاني مشابهة */ }
+    else { if (!auto) toast('هاي آخر أغنية بالقائمة'); return; }
+  }
+  pos = Math.max(0, pos + d); await load(true);
+}
+async function extend() {
+  const t = cur(); if (!t) return false;
+  const have = new Set(queue);
+  let more = similarLocal(t).filter(x => playable(x) && !have.has(x.id)).slice(0, 12);
+  if (more.length < 5 && navigator.onLine) {
+    try { more = more.concat(known(await src.similarOnline(t)).filter(x => !have.has(x.id)).slice(0, 15)); } catch { /* نكمل باللي عندنا */ }
+  }
+  queue.push(...more.map(x => x.id)); return more.length > 0;
+}
+const toggle = () => { if (!cur()) return; media.paused ? media.play().catch(fail) : media.pause(); };
+
+for (const m of [audio, video]) {
+  m.addEventListener('ended', () => m === media && step(1, true));
+  m.addEventListener('play', () => { misses = 0; paintState(); }); m.addEventListener('pause', paintState);
+  m.addEventListener('timeupdate', () => m === media && paintTime());
+  m.addEventListener('error', () => {
+    if (m !== media || !m.getAttribute('src')) return;
+    toast(`ما گدرت أشغّل «${cur()?.title}»`);
+    if (++misses < 4 && pos + 1 < queue.length) step(1);
+  });
+}
+if ('mediaSession' in navigator) {
+  const h = { play: toggle, pause: toggle, nexttrack: () => step(1), previoustrack: () => step(-1), seekto: e => { media.currentTime = e.seekTime; } };
+  for (const k in h) try { navigator.mediaSession.setActionHandler(k, h[k]); } catch { /* غير مدعوم */ }
+}
+
+function paintPlayer() {
+  const t = cur();
+  document.body.classList.toggle('has-track', !!t);
+  if (!t) return;
+  document.title = `${t.title} · وتر`;
+  for (const el of document.querySelectorAll('.now-meta')) el.innerHTML = `${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist || 'فنان غير معروف')}</small></span>`;
+  $('#sheet-art').innerHTML = art(t, 'big');
+  for (const b of document.querySelectorAll('[data-act=like-cur]')) { b.classList.toggle('on', !!t.liked); b.setAttribute('aria-pressed', !!t.liked); }
+  paintState();
+}
+function paintState() {
+  const on = !media.paused;
+  document.body.classList.toggle('playing', on);
+  for (const b of document.querySelectorAll('[data-act=toggle]')) { b.innerHTML = ic(on ? 'pause' : 'play'); b.setAttribute('aria-label', on ? 'إيقاف مؤقت' : 'تشغيل'); }
+  for (const b of document.querySelectorAll('[data-act=shuffle]')) b.classList.toggle('on', prefs.shuffle);
+  for (const b of document.querySelectorAll('[data-act=repeat]')) { b.classList.toggle('on', prefs.repeat !== 'off'); b.dataset.one = prefs.repeat === 'one' ? '1' : ''; }
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
+  requestAnimationFrame(on ? drawStrings : () => drawStrings());
+}
+let seeking = false;
+const len = () => isFinite(media.duration) && media.duration ? media.duration : cur()?.duration || 0;
+function paintTime() {
+  const d = len(), c = media.currentTime;
+  for (const e of document.querySelectorAll('.t-cur')) e.textContent = mmss(c);
+  for (const e of document.querySelectorAll('.t-end')) e.textContent = mmss(d);
+  if (!seeking) for (const e of document.querySelectorAll('.seek input')) { e.value = d ? c / d * 1000 : 0; e.setAttribute('aria-valuetext', `${mmss(c)} من ${mmss(d)}`); }
+  if (media.paused) drawStrings();
+}
+// شريط الوقت هو وتر: يهتز وين واصلة الأغنية
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function drawStrings(now = 0) {
+  const css = getComputedStyle(document.documentElement), on = !media.paused;
+  for (const c of document.querySelectorAll('.seek canvas')) {
+    const w = c.clientWidth, h = c.clientHeight; if (!w) continue;
+    const r = devicePixelRatio || 1; if (c.width !== Math.round(w * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+    const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+    const p = +c.nextElementSibling.value / 1000 * w, amp = on && !calm.matches ? h * .3 : 0;
+    const y = x => { const s = x < p ? Math.sin(Math.PI * x / Math.max(p, 1)) : 0; return h / 2 + s * amp * Math.sin(now / 38 + x / 26) * (.6 + .4 * Math.sin(now / 410)); };
+    g.lineCap = 'round';
+    g.strokeStyle = css.getPropertyValue('--line2'); g.lineWidth = 2; g.beginPath(); g.moveTo(p, h / 2); g.lineTo(w - 1, h / 2); g.stroke();
+    g.strokeStyle = css.getPropertyValue('--acc'); g.lineWidth = 2.5; g.beginPath(); g.moveTo(1, h / 2);
+    for (let x = 1; x <= p; x += 3) g.lineTo(x, y(x)); g.lineTo(p, h / 2); g.stroke();
+    g.fillStyle = css.getPropertyValue('--acc'); g.beginPath(); g.arc(Math.min(Math.max(p, 5), w - 5), h / 2, 5, 0, 7); g.fill();
+  }
+  if (on && now && !calm.matches) requestAnimationFrame(drawStrings);
+}
+
+/* ================= مشابه ================= */
+function similarLocal(t) {
+  const g = src.knownGenre(t.genre) || norm(t.genre), a = lead(t.artist), tg = new Set((t.tags || []).map(norm));
+  const mates = new Map();
+  for (const p of playlists) if (p.trackIds.includes(t.id)) for (const id of p.trackIds) mates.set(id, (mates.get(id) || 0) + 1);
+  return [...tracks.values()].filter(x => x.id !== t.id).map(x => {
+    let s = 0;
+    if (g && (src.knownGenre(x.genre) || norm(x.genre)) === g) s += 4;
+    if (a && lead(x.artist) === a) s += 3;
+    s += Math.min(mates.get(x.id) || 0, 2) * 2;
+    for (const k of x.tags || []) if (tg.has(norm(k))) s += 1;
+    return [s, x];
+  }).filter(x => x[0] > 0).sort((p, q) => q[0] - p[0] || (q[1].plays || 0) - (p[1].plays || 0)).map(x => x[1]);
+}
+
+/* ================= تحميل ================= */
+const loading = new Map();
+async function download(id) {
+  const t = T(id);
+  if (!t || loading.has(id)) return;
+  if (!t.download) return toast('صاحب هاي الأغنية ما سامح بتحميلها. تگدر تسمعها أونلاين.');
+  loading.set(id, 0); markRows();
+  try {
+    const small = prefs.quality === 'small', url = small ? t.downloadSmall || t.download : t.download;
+    const prog = p => { loading.set(id, p); for (const e of document.querySelectorAll(`[data-row="${CSS.escape(id)}"] .dl`)) e.style.setProperty('--p', p); };
+    let blob;
+    try { blob = await src.fetchBlob(url, prog, small ? t.bytesSmall : t.bytes); }
+    catch (e) { if (!t.downloadSmall || t.downloadSmall === url) throw e; blob = await src.fetchBlob(t.downloadSmall, prog, t.bytesSmall); }
+    let pic = t.art;
+    if (!pic && (t.artFetch || t.source === 'audius' && t.artUrl)) pic = await src.fetchBlob(t.artFetch || t.artUrl).catch(() => null);
+    const m = blob.type.match(/flac|wav|ogg|mp4|mpeg|webm/)?.[0];
+    const rec = { ...t, ...tracks.get(id), art: pic || undefined, hasFile: true, size: blob.size, addedAt: tracks.get(id)?.addedAt || Date.now(), format: m === 'mpeg' ? 'MP3' : m ? m.toUpperCase() : t.format };
+    await db.write([{ store: 'files', put: { id, blob } }, { store: 'tracks', put: rec }]);
+    tracks.set(id, rec); keepStorage(); toast(`تحمّلت «${t.title}» وتشتغل بدون إنترنت`);
+  } catch (e) { fail(e); }
+  loading.delete(id); markRows(); softRefresh();
+}
+async function downloadMany(ids) {
+  const list = ids.filter(id => { const t = T(id); return t && !t.hasFile && t.download; });
+  if (!list.length) return toast('ماكو أغاني جديدة مسموح تحميلها بهاي القائمة');
+  toast(`جاي أحمّل ${songs(list.length)}`);
+  for (const id of list) await download(id);
+}
+let asked = false;
+async function keepStorage() { if (!asked) { asked = true; try { await navigator.storage?.persist?.(); } catch { /* اختياري */ } } }
+
+/* ================= إضافة ملفات من الجهاز ================= */
+async function addFiles(files, target) {
+  const list = [...files].filter(f => isAudio(f) || isVideo(f));
+  if (!list.length) return toast('اختار ملفات صوت أو فيديو (MP3, FLAC, M4A, WAV, MP4)');
+  const wanted = new Map(), byTitle = new Map(), have = new Set();
+  for (const t of tracks.values()) {
+    if (t.hasFile) have.add(keyOf(t));
+    else if (!t.stream) { wanted.set(keyOf(t), t); const n = norm(t.title); byTitle.set(n, byTitle.has(n) ? null : t); }
+  }
+  let added = 0, matched = 0, same = 0;
+  for (const [i, f] of list.entries()) {
+    if (list.length > 3) toast(`جاي أضيف ${i + 1} من ${list.length}`);
+    try {
+      const g = await readTags(f), vid = isVideo(f) && !/^audio\//.test(f.type), k = keyOf(g);
+      const hit = target ? tracks.get(target) : wanted.get(k) || (!g.artist && byTitle.get(norm(g.title))) || null;
+      if (!hit && have.has(k)) { same++; continue; }
+      const id = hit?.id || 'my_' + db.uid();
+      const t = {
+        ...(hit || { id, source: 'local', title: g.title, artist: g.artist || '', album: g.album || '', addedAt: Date.now() }),
+        kind: vid ? 'video' : 'audio', hasFile: true, size: f.size, format: (f.name.split('.').pop() || '').toUpperCase(),
+        genre: hit?.genre || g.genre || '', tags: hit?.tags || [], art: g.art || hit?.art || undefined,
+      };
+      t.duration = await duration(f, vid) || hit?.duration || 0;
+      const type = f.type || (vid ? 'video/mp4' : 'audio/mpeg');
+      await db.write([{ store: 'files', put: { id, blob: new Blob([f], { type }) } }, { store: 'tracks', put: t }]);
+      tracks.set(id, t); have.add(k); wanted.delete(k); urls.delete(id); hit ? matched++ : added++;
+    } catch (e) { fail(e); if (e?.name === 'QuotaExceededError') break; }
+  }
+  keepStorage();
+  toast([added && `انضافت ${songs(added)}`, matched && `وانربطت ${songs(matched)} بمكتبتك`, same && `و${songs(same)} موجودة من قبل`].filter(Boolean).join('، ') || 'ما انضاف شي');
+  refresh();
+}
+function pickFiles(target = '') { const f = $('#files'); f.dataset.target = target; f.multiple = !target; f.value = ''; f.click(); }
+
+/* ================= استيراد ونسخ احتياطي ================= */
+function csv(text) {
+  const rows = [[]]; let v = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { v += '"'; i++; } else q = false; } else v += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { rows.at(-1).push(v); v = ''; }
+    else if (c === '\n') { rows.at(-1).push(v.replace(/\r$/, '')); v = ''; rows.push([]); }
+    else v += c;
+  }
+  rows.at(-1).push(v); return rows.filter(r => r.length > 1);
+}
+function parseImport(name, text) {
+  const out = { liked: [], playlists: [] };
+  if (/\.csv$/i.test(name)) {
+    const [h, ...rows] = csv(text.replace(/^\ufeff/, '')), at = re => h.findIndex(x => re.test(x));
+    const a = at(/track name|^title|^name/i), b = at(/artist/i), c = at(/album name|^album$/i), d = at(/genre/i);
+    if (a < 0) throw new Error('ما لگيت عمود اسم الأغنية بهذا الملف');
+    const items = rows.map(r => ({ title: r[a], artist: r[b] || '', album: r[c] || '', genre: (r[d] || '').split(',')[0] }));
+    const n = name.replace(/\.csv$/i, '').replace(/_/g, ' ');
+    if (/^liked/i.test(n)) out.liked = items; else out.playlists.push({ name: n, items });
+    return out;
+  }
+  const j = JSON.parse(text);
+  if (j.app === 'watar') return { liked: j.liked || [], playlists: j.playlists || [], extra: j.tracks || [] };
+  if (Array.isArray(j.tracks)) out.liked = j.tracks.map(t => ({ title: t.track, artist: t.artist, album: t.album }));
+  if (Array.isArray(j.playlists)) out.playlists = j.playlists.map(p => ({ name: p.name, items: (p.items || []).filter(x => x.track).map(x => ({ title: x.track.trackName, artist: x.track.artistName, album: x.track.albumName })) }));
+  if (!out.liked.length && !out.playlists.length) throw new Error('هذا الملف ما بيه أغاني أعرف أقراها');
+  return out;
+}
+async function importLibrary(files) {
+  const index = new Map([...tracks.values()].map(t => [keyOf(t), t]));
+  const ops = new Map(), now = Date.now(); let n = 0, fresh = 0, pl = 0;
+  const upsert = x => {
+    if (!x.title) return null;
+    const k = keyOf(x); let t = index.get(k);
+    if (!t) {
+      t = { id: 'want_' + db.uid() + n, source: 'import', kind: 'audio', title: x.title, artist: x.artist || '', album: x.album || '', genre: x.genre || '', tags: x.tags || [], duration: x.duration || 0, hasFile: false, addedAt: now, ord: n };
+      for (const f of ['id', 'source', 'kind', 'stream', 'download', 'downloadSmall', 'artUrl', 'artFetch', 'license', 'page', 'format', 'bytes', 'bytesSmall']) if (x[f] && (x.stream || f === 'format')) t[f] = x[f];
+      index.set(k, t); fresh++;
+    }
+    n++; ops.set(t.id, t); return t;
+  };
+  for (const f of files) {
+    const d = parseImport(f.name, await f.text());
+    (d.extra || []).forEach(upsert);
+    d.liked.forEach((x, i) => { const t = upsert(x); if (t && !t.liked) { t.liked = true; t.likedAt = now - i; } });
+    for (const p of d.playlists) {
+      const ids = [...new Set(p.items.map(upsert).filter(Boolean).map(t => t.id))];
+      const old = playlists.find(q => q.name === p.name);
+      if (old) old.trackIds = [...new Set([...old.trackIds, ...ids])];
+      else playlists.push({ id: 'p_' + db.uid() + pl, name: p.name, by: p.by || '', trackIds: ids, createdAt: now - pl });
+      pl++;
+    }
+  }
+  await db.write([...[...ops.values()].map(put => ({ store: 'tracks', put })), ...playlists.map(put => ({ store: 'playlists', put }))]);
+  for (const t of ops.values()) tracks.set(t.id, t);
+  toast(`تم: ${songs(fresh)} جديدة و${pl} بلاي ليست`); refresh();
+}
+function exportLibrary() {
+  const slim = t => { const { art: _a, hasFile: _h, size: _s, ...r } = t; return r; };
+  const data = { app: 'watar', version: 1, liked: liked().map(slim), tracks: lib().map(slim), playlists: playlists.map(p => ({ name: p.name, by: p.by, items: p.trackIds.map(id => tracks.get(id)).filter(Boolean).map(slim) })) };
+  saveAs(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'watar-library.json');
+}
+function saveAs(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+
+/* ================= قوالب ================= */
+function rowHTML(t, i, ctx) {
+  const dl = loading.has(t.id), miss = !t.hasFile && !t.stream;
+  const state = dl ? `<span class="dl" style="--p:${loading.get(t.id)}" title="جاي يتحمّل"></span>`
+    : t.hasFile ? `<span class="ok" title="محفوظة بالجهاز">${ic('check')}</span>`
+    : t.download ? `<button class="ib" data-act="download" data-id="${esc(t.id)}" aria-label="تحميل ${esc(t.title)}" title="تحميل${t.format ? ' · ' + esc(t.format) : ''}">${ic('down')}</button>`
+    : miss ? `<button class="ib need" data-act="attach" data-id="${esc(t.id)}" aria-label="أضف ملف ${esc(t.title)}" title="أضف ملفها من جهازك">${ic('file')}</button>` : '<span class="ok"></span>';
+  return `<li class="row${miss ? ' miss' : ''}" data-row="${esc(t.id)}">
+    <button class="hit" data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}"><span class="no">${i + 1}</span>${art(t)}
+      <span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist || 'فنان غير معروف')}</small></span></button>
+    <span class="al" dir="auto">${esc(t.album || t.genre || '')}</span>
+    ${t.kind === 'video' ? `<span class="tag">فيديو</span>` : t.format && (t.hasFile || t.download) ? `<span class="tag">${esc(t.format)}</span>` : '<span class="tag none"></span>'}
+    <button class="ib like${t.liked ? ' on' : ''}" data-act="like" data-id="${esc(t.id)}" aria-pressed="${!!t.liked}" aria-label="لايك">${ic('heart')}</button>
+    ${state}<span class="du">${t.duration ? mmss(t.duration) : ''}</span>
+    <button class="ib" data-act="menu" data-id="${esc(t.id)}" data-ctx="${esc(ctx || '')}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></li>`;
+}
+let listNo = 0; const lists = new Map();
+function listHTML(items, ctx) {
+  const key = 'L' + ++listNo; lists.set(key, { ids: items.map(t => t.id), shown: 0, ctx });
+  return `<ul class="rows" data-list="${key}"></ul>`;
+}
+const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { const ul = e.target.previousElementSibling; e.target.remove(); if (ul) fill(ul); } }, { rootMargin: '600px' });
+function fill(ul) {
+  const L = lists.get(ul.dataset.list); if (!L) return;
+  const part = L.ids.slice(L.shown, L.shown + 80);
+  ul.insertAdjacentHTML('beforeend', part.map((id, i) => T(id) ? rowHTML(T(id), L.shown + i, L.ctx) : '').join(''));
+  L.shown += part.length; markCurrent();
+  if (L.shown < L.ids.length) { const s = document.createElement('div'); s.className = 'more-sentinel'; ul.after(s); io.observe(s); }
+}
+function markCurrent() { const id = cur()?.id; for (const r of document.querySelectorAll('.row')) r.classList.toggle('cur', r.dataset.row === id); }
+function markRows() {
+  for (const r of document.querySelectorAll('.row')) {
+    const t = T(r.dataset.row), ul = r.closest('[data-list]'); if (!t || !ul) continue;
+    r.outerHTML = rowHTML(t, +$('.no', r).textContent - 1, lists.get(ul.dataset.list)?.ctx);
+  }
+  markCurrent();
+}
+const head = (title, sub, ids, extra = '', pic = '') => `<header class="head">${pic}<div><h1 dir="auto">${esc(title)}</h1><p dir="auto">${sub}</p>
+  <div class="acts">${ids ? `<button class="btn pri" data-act="play-all">${ic('play')} تشغيل</button><button class="btn" data-act="shuffle-all">${ic('shuffle')} عشوائي</button>` : ''}${extra}</div></div></header>`;
+const empty = (t, s, btn = '') => `<div class="empty"><b>${t}</b><p>${s}</p>${btn}</div>`;
+const btn = (act, icon, label, id = '', cls = '') => `<button class="btn ${cls}" data-act="${act}" data-id="${esc(id)}">${ic(icon)} ${label}</button>`;
+const tile = (href, pic, name, sub) => `<a class="tile" href="${href}">${pic}<b dir="auto">${esc(name)}</b><small dir="auto">${esc(sub)}</small></a>`;
+const mixPic = m => `<span class="mix" style="--a:${m.c[0]};--b:${m.c[1]}"><i></i><i></i><i></i><i></i></span>`;
+const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).slice(0, 4); return four.length === 4 ? `<span class="quad">${four.map(t => art(t)).join('')}</span>` : art(four[0] || { title: p.name, artist: p.id }, 'sq'); };
+
+/* ================= الصفحات ================= */
+const view = $('#view'); let route = '', viewNo = 0, searchQ = '', searchTab = 'songs';
+function setView(html) { view.innerHTML = html; for (const ul of view.querySelectorAll('[data-list]')) fill(ul); }
+const pageIds = () => lists.get($('[data-list]', view)?.dataset.list)?.ids || [];
+
+const pages = {
+  home() {
+    const recent = [...tracks.values()].filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 8);
+    const files = [...tracks.values()].filter(t => t.hasFile).length, h = new Date().getHours();
+    setView(`<h1 class="hello">${h < 5 ? 'سهرة حلوة' : h < 12 ? 'صباح الخير' : h < 18 ? 'مساء النور' : 'مساء الخير'}</h1>
+      ${tracks.size ? '' : empty('مكتبتك فارغة بعدها', 'ضيف أغاني من جهازك، أو استورد مكتبتك، أو دور على أغنية جديدة.', btn('add-files', 'plus', 'أضف ملفات', '', 'pri') + btn('import', 'file', 'استورد مكتبة'))}
+      <div class="quick"><a href="#liked"><span class="qi">${ic('heart')}</span><b>الأغاني اللي عجبتني</b><small>${songs(liked().length)}</small></a>
+      <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
+      ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
+      ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
+      <h2>قوائم جاهزة حسب المزاج</h2><div class="tiles">${src.MIXES.map(m => tile('#mix/' + m.id, mixPic(m), m.name, 'تتجدد من فنانين مستقلين')).join('')}</div>
+      ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
+  },
+  search() {
+    setView(`<form class="sbox" role="search">${ic('search')}<input id="q" type="search" dir="auto" placeholder="شنو تريد تسمع؟" value="${esc(searchQ)}" aria-label="بحث" autocomplete="off" enterkeyhint="search"></form>
+      <div class="chips">${[['songs', 'أغاني'], ['free', 'مسموح تحميلها'], ['albums', 'ألبومات كاملة'], ['videos', 'فيديوهات'], ['mine', 'بمكتبتي']].map(([k, n]) => `<button class="chip${searchTab === k ? ' on' : ''}" data-act="stab" data-id="${k}">${n}</button>`).join('')}</div><div id="res"></div>`);
+    runSearch(); if (!searchQ && matchMedia('(min-width:800px)').matches) $('#q').focus();
+  },
+  library() {
+    const a = lib();
+    setView(head('كل المكتبة', songs(a.length), a.length, btn('add-files', 'plus', 'أضف ملفات') + btn('new-pl', 'list', 'بلاي ليست جديدة')) +
+      `<nav class="chips"><a class="chip" href="#liked">اللايكات</a><a class="chip" href="#downloads">المحمّلة</a><a class="chip" href="#need">تحتاج ملف</a></nav>
+      ${playlists.length ? `<div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}
+      ${a.length ? listHTML(a) : empty('ماكو أغاني بعد', 'أضف ملفات من جهازك أو دور على أغنية وحمّلها.', btn('add-files', 'plus', 'أضف ملفات', '', 'pri'))}`);
+  },
+  liked() {
+    const a = liked(), n = a.filter(t => t.hasFile || t.stream).length;
+    setView(head('الأغاني اللي عجبتني', `${songs(a.length)}، منها ${n} جاهزة للتشغيل`, a.length, btn('add-files', 'plus', 'أضف ملفاتها') + (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : ''), `<span class="art sq hrt">${ic('heart')}</span>`) +
+      (a.length ? listHTML(a) : empty('ما عجبتك أغنية بعد؟', 'اضغط القلب يم أي أغنية وتلگاها هنا.')));
+  },
+  downloads() {
+    const a = lib().filter(t => t.hasFile);
+    setView(head('تشتغل بدون إنترنت', `${songs(a.length)} · ${mb(a.reduce((s, t) => s + (t.size || 0), 0))}`, a.length, btn('add-files', 'plus', 'أضف ملفات')) + (a.length ? listHTML(a) : empty('ماكو أغاني محفوظة بالجهاز', 'حمّل أغنية من البحث، أو أضف ملفات عندك.', btn('add-files', 'plus', 'أضف ملفات', '', 'pri'))));
+  },
+  need() {
+    const a = lib().filter(t => !t.hasFile && !t.stream);
+    setView(head('تحتاج ملف', `${songs(a.length)} نعرف اسمها بس ما عدنا صوتها. اختار ملفاتك مرة وحدة، والبرنامج يربط كل ملف بأغنيته من اسمه.`, 0, btn('add-files', 'plus', 'أضف ملفات', '', 'pri')) + (a.length ? listHTML(a) : empty('كل أغانيك جاهزة', 'ماكو أغنية ناقصها ملف.')));
+  },
+  pl(id) {
+    const p = playlists.find(x => x.id === id); if (!p) return location.replace('#library');
+    const a = p.trackIds.map(T).filter(Boolean);
+    setView(head(p.name, songs(a.length) + (p.by ? ` · ${esc(p.by)}` : ''), a.length, (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : '') + btn('rename-pl', 'more', 'تغيير الاسم', id) + btn('del-pl', 'close', 'حذف', id), plPic(p)) +
+      (a.length ? listHTML(a, 'pl:' + id) : empty('هاي القائمة فارغة', 'من أي أغنية اضغط النقاط الثلاث، وبعدها «أضف لبلاي ليست».', `<a class="btn pri" href="#search">${ic('search')} دور على أغاني</a>`)));
+  },
+  async mix(id) {
+    const m = src.MIXES.find(x => x.id === id), no = viewNo; if (!m) return;
+    setView(head(m.name, 'جاي أجهز القائمة…', 0, '', mixPic(m)));
+    const a = known(await src.mixTracks(m)); if (no !== viewNo) return;
+    setView(head(m.name, songs(a.length) + ' من Audius', a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', m.name) + (a.some(t => t.download) ? btn('dl-all', 'down', 'حمّل المسموح') : ''), mixPic(m)) + listHTML(a));
+  },
+  async album(id) {
+    const no = viewNo; setView('<p class="wait">جاي أفتح الألبوم…</p>');
+    const d = await src.albumTracks(id); if (no !== viewNo) return; known(d.tracks);
+    setView(head(d.title, `${esc(d.artist)} · ${songs(d.tracks.length)} · <a href="https://archive.org/details/${encodeURIComponent(id)}" target="_blank" rel="noopener">المصدر والرخصة</a>`, d.tracks.length, btn('dl-all', 'down', 'حمّل الكل') + btn('save-list', 'plus', 'احفظها كبلاي ليست', d.title), art({ title: d.title, artUrl: `https://archive.org/services/img/${encodeURIComponent(id)}` }, 'sq')) + listHTML(d.tracks));
+  },
+  async similar(id) {
+    const t = T(id), no = viewNo; if (!t) return location.replace('#home');
+    const mine = similarLocal(t).slice(0, 25), g = src.knownGenre(t.genre);
+    const page = net => setView(head('من نفس جو «' + t.title + '»', esc(t.artist), 0, '', art(t, 'sq')) +
+      `<p class="hint">النوع:</p><div class="chips">${src.GENRE_LIST.map(x => `<button class="chip${x === g ? ' on' : ''}" data-act="set-genre" data-id="${esc(t.id)}" data-g="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      ${mine.length ? `<h2>من مكتبتك</h2>${listHTML(mine)}` : ''}<h2>أغاني جديدة</h2>${net}`);
+    page('<p class="wait">جاي أدور…</p>');
+    try { const a = known(await src.similarOnline(t)).filter(x => x.id !== id); if (no === viewNo) page(a.length ? listHTML(a) : empty('اختار نوع الأغنية من فوق', 'وراح تطلعلك أغاني من نفس النوع.')); }
+    catch { if (no === viewNo) page(empty('المقترحات الجديدة تحتاج إنترنت', 'اللي من مكتبتك فوق.')); }
+  },
+  async settings() {
+    const e = await navigator.storage?.estimate?.().catch(() => null) || {};
+    setView(`<h1>الإعدادات</h1><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${prefs.quality === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${prefs.quality === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
+      <section class="set"><h2>لما تخلص القائمة</h2><div class="chips"><button class="chip${prefs.autoplay ? ' on' : ''}" data-act="autoplay">كمّل بأغاني من نفس النوع</button></div></section>
+      <section class="set"><h2>مكتبتك</h2><p>انقل لايكاتك وبلاي ليستاتك بين أجهزتك بملف واحد. يقرأ أيضاً ملفات البيانات اللي تطلبها من حسابك بسبوتيفاي (JSON) وملفات CSV.</p><div class="acts">${btn('import', 'file', 'استورد مكتبة')}${btn('export', 'down', 'نسخة احتياطية')}</div></section>
+      <section class="set"><h2>المساحة</h2><p>مستخدم ${mb(e.usage || 0)}${e.quota ? ` من ${mb(e.quota)} متاحة للبرنامج` : ''}.</p></section>
+      <section class="set"><h2>تثبيت البرنامج</h2><p>بالحاسبة وأندرويد: قائمة المتصفح، وبعدها «تثبيت». بالآيفون: زر المشاركة بسفاري، وبعدها «إضافة إلى الشاشة الرئيسية».</p></section>
+      <section class="set"><h2>منين تجي الأغاني؟</h2><p>من Audius وInternet Archive. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
+  },
+};
+let sCtl;
+async function runSearch() {
+  const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
+  const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
+  if (!q) return show(`<h2>تصفح حسب المزاج</h2><div class="tiles">${src.MIXES.map(m => tile('#mix/' + m.id, mixPic(m), m.name, '')).join('')}</div>`);
+  const n = norm(q), mine = [...tracks.values()].filter(t => norm(`${t.title} ${t.artist} ${t.album}`).includes(n)).slice(0, searchTab === 'mine' ? 500 : 5);
+  if (searchTab === 'mine') return show(mine.length ? listHTML(mine) : empty('ما لگيتها بمكتبتك', 'جرب تبويب «أغاني».'));
+  const top = mine.length ? `<h2>بمكتبتك</h2>${listHTML(mine)}` : '';
+  show(top + '<p class="wait">جاي أدور…</p>');
+  try {
+    if (searchTab === 'albums' || searchTab === 'videos') {
+      const a = await src.searchArchive(q, { video: searchTab === 'videos', signal: c.signal });
+      show(a.length ? `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.artist)).join('')}</div>` : empty('ما لگيت شي بهذا الاسم', 'جرب كلمة ثانية أو اكتبها بالإنگليزي.'));
+    } else {
+      const a = known(await src.searchAudius(q, { onlyDownload: searchTab === 'free', signal: c.signal }));
+      show(top + (a.length ? `<h2>من الإنترنت</h2>${listHTML(a)}` : empty('ما لگيتها بالمصادر المفتوحة', 'أغاني الشركات الكبيرة أغلبها ما موجودة هنا. إذا عندك ملفها أضفه من جهازك.', btn('add-files', 'plus', 'أضف ملف'))));
+    }
+  } catch (e) { if (e.name !== 'AbortError') show(top + empty(navigator.onLine ? 'المصدر ما رد' : 'ماكو إنترنت', navigator.onLine ? 'جرب مرة ثانية بعد شوية.' : 'البحث بمكتبتك يشتغل، والباقي يحتاج إنترنت.')); }
+}
+function refresh() { sidebar(); go(true); }
+const softRefresh = () => { sidebar(); if (/^#?(downloads|need)/.test(route)) go(true); };
+async function go(keep) {
+  route = location.hash.slice(1) || 'home'; viewNo++;
+  const [p, ...r] = route.split('/'), y = $('#main').scrollTop; lists.clear();
+  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === route ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  closeSheet();
+  try { await (pages[p] || pages.home)(decodeURIComponent(r.join('/'))); } catch (e) { fail(e); setView(empty('ما گدرت أفتح هاي الصفحة', navigator.onLine ? 'جرب مرة ثانية.' : 'تحتاج إنترنت.', '<a class="btn" href="#home">الرئيسية</a>')); }
+  $('#main').scrollTop = keep === true ? y : 0;
+}
+function sidebar() {
+  $('#pls').innerHTML = playlists.map(p => `<a href="#pl/${p.id}" data-nav="pl/${p.id}">${plPic(p)}<span class="tx"><b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></span></a>`).join('') || '<p class="hint">سوي أول بلاي ليست من زر +</p>';
+}
+
+/* ================= نوافذ ================= */
+const dlg = $('#dlg');
+function modal(html) { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); }
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+const mi = (act, icon, label, id, x = '') => `<button data-act="${act}" data-id="${esc(id)}" ${x}>${ic(icon)}<span>${label}</span></button>`;
+function menu(id, ctx) {
+  const t = T(id), inLib = tracks.has(id);
+  modal(`<div class="mhead">${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></span></div><div class="menu">
+    ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}
+    ${!t.hasFile && t.download ? mi('download', 'down', 'تحميل', id) : ''}${!t.hasFile ? mi('attach', 'file', 'أضف ملفها من جهازي', id) + (t.stream ? '' : mi('find', 'search', 'دور عليها بالمصادر المفتوحة', id)) : ''}
+    ${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
+    ${ctx?.startsWith('pl:') ? mi('from-pl', 'close', 'شيلها من هاي القائمة', id, `data-pl="${esc(ctx.slice(3))}"`) : ''}
+    ${t.hasFile && t.source !== 'local' ? mi('drop-file', 'close', 'احذف الملف وخلي الاسم', id) : ''}${inLib ? mi('remove', 'close', 'احذفها من المكتبة', id) : ''}</div>`);
+}
+function ask(title, value, ok, label = 'حفظ') {
+  modal(`<form class="ask"><h2>${esc(title)}</h2><input name="v" dir="auto" required maxlength="120" value="${esc(value)}" aria-label="${esc(title)}"><div class="acts"><button class="btn pri">${label}</button><button type="button" class="btn" data-act="close">إلغاء</button></div></form>`);
+  const f = $('form', dlg); f.v.select(); f.onsubmit = e => { e.preventDefault(); const v = f.v.value.trim(); if (v) { dlg.close(); ok(v); } };
+}
+function confirmBox(title, text, label, ok) {
+  modal(`<div class="ask"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="btn danger" id="yes">${label}</button><button class="btn" data-act="close">إلغاء</button></div></div>`);
+  $('#yes').onclick = () => { dlg.close(); ok(); };
+}
+const newPl = (ids = [], name = '') => ask('اسم البلاي ليست', name, async v => {
+  const p = { id: 'p_' + db.uid(), name: v, trackIds: ids, createdAt: Date.now() };
+  await keepTracks(ids); await db.put('playlists', p); playlists.unshift(p); sidebar(); toast(`انحفظت «${v}»`); if (!ids.length) location.hash = 'pl/' + p.id;
+}, 'إنشاء');
+async function keepTracks(ids) {
+  const ops = []; for (const id of ids) if (!tracks.has(id) && online.has(id)) { const t = { ...online.get(id), addedAt: Date.now() }; tracks.set(id, t); ops.push({ store: 'tracks', put: t }); }
+  await db.write(ops);
+}
+async function like(id) {
+  await keepTracks([id]); const t = tracks.get(id); if (!t) return;
+  t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0; await save(t);
+  markRows(); if (cur()?.id === id) paintPlayer(); if (route === 'liked') go(true);
+}
+const openSheet = () => { document.body.classList.add('sheet'); $('#sheet').inert = false; paintTime(); drawStrings(); };
+const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').inert = true; };
+
+const acts = {
+  play: (id, el) => { if (id === cur()?.id) return toggle(); return playList(lists.get(el.closest('[data-list]')?.dataset.list)?.ids || [id], id); },
+  'play-all': () => playList(pageIds()), 'shuffle-all': () => playList(pageIds(), null, { shuffle: true }), 'dl-all': () => downloadMany(pageIds()),
+  toggle, next: () => step(1), prev: () => step(-1), like, 'like-cur': () => cur() && like(cur().id), download: id => { dlg.close(); return download(id); },
+  shuffle: () => { prefs.shuffle = !prefs.shuffle; if (prefs.shuffle && queue.length) { const c = queue[pos]; queue = [c, ...shuffled(queue.filter(x => x !== c))]; pos = 0; } paintState(); savePrefs(); toast(prefs.shuffle ? 'التشغيل العشوائي شغال' : 'رجع الترتيب العادي'); },
+  repeat: () => { prefs.repeat = { off: 'all', all: 'one', one: 'off' }[prefs.repeat]; paintState(); savePrefs(); toast({ off: 'التكرار مطفي', all: 'تكرار القائمة', one: 'تكرار هاي الأغنية' }[prefs.repeat]); },
+  menu: (id, el) => menu(id, el.dataset.ctx), 'menu-cur': () => cur() && menu(cur().id), close: () => dlg.close(),
+  sheet: () => cur() && openSheet(), 'sheet-close': closeSheet,
+  'add-files': () => pickFiles(), import: () => { $('#imp').value = ''; $('#imp').click(); }, export: exportLibrary, 'new-pl': () => newPl(),
+  attach: async id => { dlg.close(); await keepTracks([id]); pickFiles(id); },
+  'play-next': id => { dlg.close(); if (!queue.length) return playList([id], id); queue.splice(pos + 1, 0, id); toast('راح تشتغل بعد هاي'); },
+  similar: id => { dlg.close(); location.hash = 'similar/' + encodeURIComponent(id); }, 'similar-cur': () => { if (cur()) location.hash = 'similar/' + encodeURIComponent(cur().id); },
+  'set-genre': async (id, el) => { const t = T(id); t.genre = el.dataset.g; if (tracks.has(id)) await save(t); go(true); },
+  find: id => { const t = T(id); dlg.close(); searchQ = `${t.title} ${t.artist.split(',')[0]}`; searchTab = 'songs'; route === 'search' ? go() : location.hash = 'search'; },
+  'add-to': id => modal(`<h2>أضف لبلاي ليست</h2><div class="menu">${mi('new-with', 'plus', 'بلاي ليست جديدة', id)}${playlists.map(p => mi('put-in', 'list', `<bdi>${esc(p.name)}</bdi>`, id, `data-pl="${p.id}"`)).join('')}</div>`),
+  'new-with': id => newPl([id]), 'save-list': name => newPl(pageIds(), name),
+  'put-in': async (id, el) => { const p = playlists.find(x => x.id === el.dataset.pl); dlg.close(); if (p.trackIds.includes(id)) return toast('موجودة بهاي القائمة'); await keepTracks([id]); p.trackIds.push(id); await db.put('playlists', p); sidebar(); toast(`انضافت إلى «${p.name}»`); },
+  'from-pl': async (id, el) => { const p = playlists.find(x => x.id === el.dataset.pl); dlg.close(); p.trackIds = p.trackIds.filter(x => x !== id); await db.put('playlists', p); refresh(); },
+  'rename-pl': id => { const p = playlists.find(x => x.id === id); ask('اسم البلاي ليست', p.name, async v => { p.name = v; await db.put('playlists', p); refresh(); }); },
+  'del-pl': id => { const p = playlists.find(x => x.id === id); confirmBox(`تحذف «${p.name}»؟`, 'الأغاني نفسها تبقى بمكتبتك.', 'حذف القائمة', async () => { await db.del('playlists', id); playlists = playlists.filter(x => x.id !== id); sidebar(); location.hash = 'library'; }); },
+  'save-file': async id => { dlg.close(); const t = T(id), f = await db.get('files', id); if (f) saveAs(f.blob, `${t.artist ? t.artist + ' - ' : ''}${t.title}.${(t.format || 'mp3').toLowerCase()}`.replace(/[\\/:*?"<>|]/g, ' ')); },
+  'drop-file': async id => { dlg.close(); const t = tracks.get(id); t.hasFile = false; await db.write([{ store: 'files', del: id }, { store: 'tracks', put: t }]); refresh(); },
+  remove: id => { const t = tracks.get(id); confirmBox(`تحذف «${t.title}»؟`, t.hasFile ? 'ينحذف ملفها من البرنامج وتنشال من كل القوائم.' : 'تنشال من اللايكات ومن كل القوائم.', 'حذف', async () => {
+    const ch = playlists.filter(p => p.trackIds.includes(id)); for (const p of ch) p.trackIds = p.trackIds.filter(x => x !== id);
+    await db.write([{ store: 'tracks', del: id }, { store: 'files', del: id }, ...ch.map(put => ({ store: 'playlists', put }))]); tracks.delete(id); refresh();
+  }); },
+  edit: id => {
+    const t = tracks.get(id); modal(`<form class="ask"><h2>تعديل</h2>${[['title', 'الأغنية'], ['artist', 'الفنان'], ['album', 'الألبوم'], ['genre', 'النوع']].map(([k, n]) => `<label>${n}<input name="${k}" dir="auto" value="${esc(t[k])}" ${k === 'title' ? 'required' : ''} ${k === 'genre' ? 'list="gl"' : ''}></label>`).join('')}<datalist id="gl">${src.GENRE_LIST.map(g => `<option>${esc(g)}`).join('')}</datalist><div class="acts"><button class="btn pri">حفظ</button><button type="button" class="btn" data-act="close">إلغاء</button></div></form>`);
+    const f = $('form', dlg); f.onsubmit = async e => { e.preventDefault(); for (const [k, v] of new FormData(f)) t[k] = v.trim(); await save(t); dlg.close(); refresh(); if (cur()?.id === id) paintPlayer(); };
+  },
+  stab: id => { searchTab = id; pages.search(); }, quality: async id => { prefs.quality = id; await savePrefs(); go(true); }, autoplay: async () => { prefs.autoplay = !prefs.autoplay; await savePrefs(); go(true); },
+  queue: () => modal(`<h2>قائمة التشغيل</h2><ul class="menu">${queue.slice(pos, pos + 60).map((id, i) => mi('jump', i ? 'play' : 'vol', `<bdi>${esc(T(id)?.title)}</bdi>`, String(pos + i))).join('') || '<p class="hint">ماكو شي شغال</p>'}</ul>`),
+  jump: i => { dlg.close(); pos = +i; return load(true); },
+  sleep: () => modal(`<h2>مؤقت النوم</h2><div class="menu">${[15, 30, 45, 60, 90].map(m => mi('sleep-in', 'moon', `بعد ${m} دقيقة`, String(m))).join('')}${sleepT ? mi('sleep-in', 'close', 'إلغاء المؤقت', '0') : ''}</div>`),
+  'sleep-in': m => { dlg.close(); clearTimeout(sleepT); sleepT = +m ? setTimeout(() => { media.pause(); sleepT = null; }, m * 60000) : null; toast(+m ? `يطفي بعد ${m} دقيقة` : 'انلغى المؤقت'); },
+  full: () => (video.requestFullscreen || video.webkitEnterFullscreen)?.call(video),
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b) return; e.preventDefault(); Promise.resolve(acts[b.dataset.act]?.(b.dataset.id, b)).catch(fail); });
+document.addEventListener('submit', e => { if (e.target.matches('.sbox')) { e.preventDefault(); $('#q').blur(); runSearch(); } });
+let typeT;
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') { searchQ = e.target.value; clearTimeout(typeT); typeT = setTimeout(runSearch, 450); }
+  if (e.target.matches('.seek input')) { seeking = true; if (media.paused) drawStrings(); }
+  if (e.target.id === 'volume') { prefs.volume = media.volume = +e.target.value; savePrefs(); }
+});
+document.addEventListener('change', e => {
+  if (e.target.matches('.seek input')) { seeking = false; if (len()) media.currentTime = e.target.value / 1000 * len(); }
+  if (e.target.id === 'files') addFiles(e.target.files, e.target.dataset.target).catch(fail);
+  if (e.target.id === 'imp') importLibrary([...e.target.files]).catch(e => fail(e instanceof SyntaxError ? new Error('الملف مو صالح') : e));
+});
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea,select') && e.target.type !== 'range' || dlg.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === ' ' && !e.target.closest('button,a')) { e.preventDefault(); toggle(); }
+  else if (e.key === 'Escape') closeSheet(); else if (e.key === '/') { e.preventDefault(); location.hash = 'search'; setTimeout(() => $('#q')?.focus(), 50); }
+});
+for (const n of ['dragover', 'drop']) document.addEventListener(n, e => { if (![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); if (n === 'drop') addFiles(e.dataTransfer.files).catch(fail); });
+const net = () => document.body.classList.toggle('offline', !navigator.onLine);
+addEventListener('online', net); addEventListener('offline', net); addEventListener('hashchange', () => go()); addEventListener('resize', () => drawStrings());
+
+/* ================= بداية ================= */
+document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterbegin', ic(e.dataset.ic)));
+(async () => {
+  net();
+  try {
+    const [t, p, m] = await Promise.all([db.all('tracks'), db.all('playlists'), db.all('meta')]);
+    t.forEach(x => tracks.set(x.id, x)); playlists = p.sort((a, b) => b.createdAt - a.createdAt);
+    Object.assign(prefs, m.find(x => x.id === 'prefs')); const last = m.find(x => x.id === 'last');
+    if (last && tracks.get(last.cur)) { queue = last.queue; pos = queue.indexOf(last.cur); paintPlayer(); if (tracks.get(last.cur).hasFile) { const f = await db.get('files', last.cur); if (f) { media = tracks.get(last.cur).kind === 'video' ? video : audio; curUrl = URL.createObjectURL(f.blob); media.src = curUrl; } } else if (cur().stream && navigator.onLine) media.src = curUrl = cur().stream; }
+  } catch (e) { fail(new Error('المتصفح مانع حفظ البيانات. إذا جاي تستخدم وضع التخفي، افتح البرنامج بنافذة عادية.')); }
+  $('#volume').value = media.volume = prefs.volume; sidebar(); paintState(); go();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+})();
