@@ -404,35 +404,50 @@ const SHELVES = [
   { name: 'راب وهيب هوب', g: 'Hip-Hop/Rap' }, { name: 'إلكترونيك ورقص', g: 'Electronic' }, { name: 'بوب', g: 'Pop' },
   { name: 'هدوء ودراسة', g: 'Lo-Fi' }, { name: 'روك', g: 'Rock' },
 ];
-let shelfCache = null, shelfAt = 0;
+let shelfCache = null;
 function taste() {
   const n = {};
   for (const t of tracks.values()) { const g = src.knownGenre(t.genre); if (g) n[g] = (n[g] || 0) + (t.liked ? 3 : 1) + (t.plays || 0); }
   return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]);
 }
-async function loadShelves() {
-  const mine = taste(), key = mine.join();
-  if (shelfCache?.key === key && Date.now() - shelfAt < 18e5) return shelfCache.list;
-  const want = [...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))];
-  const res = await Promise.allSettled(want.map(s => s.get ? s.get() : src.trending(s.g, 30))), seen = new Set(), list = [];
-  res.forEach((r, i) => {
-    if (r.status !== 'fulfilled') return;
-    const a = shuffled(r.value.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
-    a.forEach(t => seen.add(t.id)); if (a.length > 2) list.push({ name: want[i].name, items: a });
-  });
-  if (!list.length) throw new Error('ما وصلت مقترحات');
-  shelfCache = { key, list }; shelfAt = Date.now(); return list;
+// كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
+async function loadShelves(mine, onShelf) {
+  const want = [...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
+  await Promise.allSettled(want.map(async (s, i) => {
+    const r = await (s.get ? s.get() : src.trending(s.g, 30));
+    const items = shuffled(r.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
+    if (items.length < 3) return;
+    items.forEach(t => seen.add(t.id)); got[i] = { name: s.name, items }; onShelf?.(got[i], i);
+  }));
+  const list = got.filter(Boolean); if (!list.length) throw new Error('ما وصلت مقترحات');
+  shelfCache = { key: mine.join(), at: Date.now(), list };
+  try { localStorage.setItem('watar-shelves', JSON.stringify(shelfCache)); } catch {}
 }
 const cardHTML = t => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
+function shelfHTML(s) {
+  const key = 'L' + ++listNo; lists.set(key, { ids: s.items.map(t => t.id), shown: 0 }); known(s.items);
+  return `<h2>${esc(s.name)}</h2><div class="shelf" data-list="${key}">${s.items.map(t => cardHTML(T(t.id))).join('')}</div>`;
+}
 async function fillShelves() {
-  const no = viewNo; let html;
+  const no = viewNo, box = $('#sug'), mine = taste(), here = () => no === viewNo && box?.isConnected;
+  if (!box) return;
+  const fail = (h, p) => { if (here()) box.innerHTML = empty(h, p, btn('retry-sug', 'repeat', 'جرب مرة ثانية')); };
+  if (!navigator.onLine) return fail('المقترحات تحتاج إنترنت', 'أغانيك المحمّلة تشتغل عادي.');
+  if (!shelfCache) try { shelfCache = JSON.parse(localStorage.getItem('watar-shelves')); } catch {}
+  if (shelfCache?.key === mine.join() && shelfCache.list?.length) {
+    box.innerHTML = shelfCache.list.map(shelfHTML).join('');
+    if (Date.now() - shelfCache.at > 18e5) loadShelves(mine).catch(() => {});
+    return;
+  }
   try {
-    html = (await loadShelves()).map(s => {
-      const key = 'L' + ++listNo; if (no === viewNo) lists.set(key, { ids: s.items.map(t => t.id), shown: 0 });
-      known(s.items); return `<h2>${esc(s.name)}</h2><div class="shelf" data-list="${key}">${s.items.map(t => cardHTML(T(t.id))).join('')}</div>`;
-    }).join('');
-  } catch { html = empty(navigator.onLine ? 'المقترحات ما وصلت' : 'المقترحات تحتاج إنترنت', navigator.onLine ? 'المصدر ما رد هسه.' : 'أغانيك المحمّلة تشتغل عادي.', btn('retry-sug', 'repeat', 'جرب مرة ثانية')); }
-  const box = $('#sug'); if (no === viewNo && box) box.innerHTML = html;
+    await loadShelves(mine, (s, i) => {
+      if (!here()) return;
+      const el = document.createElement('div'); el.dataset.i = i; el.innerHTML = shelfHTML(s);
+      const next = [...box.querySelectorAll('[data-i]')].find(x => +x.dataset.i > i) || $('.wait', box);
+      box.querySelector(':scope>h2')?.remove(); box.insertBefore(el, next);
+    });
+    if (here()) $('.wait', box)?.remove();
+  } catch { fail('المقترحات ما وصلت', 'المصدر ما رد هسه.'); }
 }
 
 /* ================= الصفحات ================= */
