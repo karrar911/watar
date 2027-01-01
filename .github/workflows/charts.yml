@@ -1,0 +1,26 @@
+# يجيب ترتيب Apple Music الرسمي مرتين باليوم، ويحفظه بفرع data حتى ما يمس نسخة البرنامج
+name: charts
+on:
+  schedule: [{ cron: '17 3,15 * * *' }]
+  push: { branches: [main], paths: ['.github/workflows/charts.yml'] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: charts
+jobs:
+  charts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set -e
+          mkdir out && cd out
+          for c in us iq; do
+            curl -fsSL --retry 4 --retry-delay 10 "https://rss.marketingtools.apple.com/api/v2/$c/music/most-played/50/songs.json" -o $c.json
+            jq -e '.feed.results | length > 20' $c.json > /dev/null
+          done
+          git init -q -b data
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add . && git commit -q -m "charts $(date -u +%F)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+        env: { TOKEN: '${{ github.token }}' }
