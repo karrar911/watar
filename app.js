@@ -512,7 +512,7 @@ async function importLibrary(files) {
     const k = keyOf(x); let t = index.get(k);
     if (!t) {
       t = { id: 'want_' + db.uid() + n, source: 'import', kind: 'audio', title: x.title, artist: x.artist || '', album: x.album || '', genre: x.genre || '', tags: x.tags || [], duration: x.duration || 0, hasFile: false, addedAt: now, ord: n };
-      for (const f of ['id', 'source', 'kind', 'stream', 'download', 'downloadSmall', 'artUrl', 'artFetch', 'license', 'page', 'format', 'bytes', 'bytesSmall']) if (x[f] && (x.stream || f === 'format')) t[f] = x[f];
+      for (const f of ['id', 'source', 'kind', 'stream', 'download', 'downloadSmall', 'artUrl', 'artFetch', 'license', 'page', 'format', 'bytes', 'bytesSmall', 'preview']) if (x[f] && (x.stream || ['format', 'artUrl', 'page'].includes(f))) t[f] = x[f];
       for (const f of ['yt', 'lyOff', 'plays', 'lastPlayed']) if (x[f]) t[f] = x[f];
       if (x.addedAt) t.addedAt = x.addedAt;
       index.set(k, t); fresh++;
