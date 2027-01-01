@@ -40,8 +40,13 @@ export async function trending(genre, limit = 40) {
 /* ---------- الرائج حسب البلد: ترتيب Apple Music الرسمي ---------- */
 // الصوت مقطع 30 ثانية توفره Apple، بدون تحميل
 export const CHARTS = { us: 'رائجة في أمريكا', iq: 'رائجة في العراق' };
+// بالآيفون: نسخة تتحدث يومياً وحدها (فرع data بمستودع وتر)، وإذا ما وصلت فالمرفقة
+const freshChart = async c => {
+  if (!window.chrome?.webview) try { return await json(`https://raw.githubusercontent.com/karrar911/watar/data/${c}.json`, AbortSignal.timeout(6000)); } catch { /* المرفقة */ }
+  return json(`charts/${c}.json`);
+};
 export async function chart(c) {
-  const { feed } = await json(`charts/${c}.json`), list = feed.results;
+  const { feed } = await freshChart(c), list = feed.results;
   const info = new Map();
   try {
     const d = await json(`https://itunes.apple.com/lookup?id=${list.map(x => x.id).join(',')}&country=${c}&entity=song`);
@@ -85,6 +90,15 @@ export const stars = () => starsP ||= json('artists.json').catch(e => { starsP =
 // أغاني من قناة الفنان الرسمية، تشتغل كاملة مباشرة
 export const channelSongs = a => (a?.v || []).map(([v, title]) => ({ id: 'yt_' + v, source: 'youtube', kind: 'audio', title, artist: a.ar || a.n, album: '', genre: 'Arabic Pop', tags: [], duration: 0, artUrl: `https://i.ytimg.com/vi/${v}/hqdefault.jpg`, stream: '', download: '', yt: v, page: 'https://www.youtube.com/watch?v=' + v }));
 // أشهر أغاني النجوم: من كل فنان أغنية، وتتغير كل يوم
+// أشهر أغاني المشاهير، قائمة جاهزة ويه البرنامج (tools/catalog.py). للسماع بس، بدون تحميل
+export const FAMOUS = { pop: 'بوب', rock: 'روك', rap: 'راب', country: 'كانتري', dance: 'دانس', rnb: 'آر أند بي', arabic: 'عربي', world: 'كوري ولاتيني وغيرها' };
+let famP;
+export const famous = () => famP ||= Promise.all([json('songs.json'), stars().catch(() => [])]).then(([a, st]) => {
+  const n = new Map(), rank = k => { const r = n.get(k) || 0; n.set(k, r + 1); return r; };
+  const own = st.flatMap(channelSongs).map(t => ({ ...t, fk: 'arabic', rank: rank('c' + t.artist) }));
+  return own.concat(a.map(([id, title, artist, album, g, pic, pre]) => Object.assign(itTrack(id, title, album, FAMOUS_GENRE[g] || '', pic && `https://is1-ssl.mzstatic.com/image/thumb/${pic}/100x100bb.jpg`, pre && (pre.startsWith('http') ? pre : 'https://audio-ssl.itunes.apple.com/itunes-assets/' + pre), `https://music.apple.com/us/song/${id}`, artist), { fk: g, rank: rank(artist.split(/,|&/)[0]) })));
+}).catch(e => { famP = null; throw e; });
+const FAMOUS_GENRE = { pop: 'Pop', rock: 'Rock', rap: 'Hip-Hop/Rap', country: 'Country', dance: 'Dance', rnb: 'R&B/Soul', arabic: 'Arabic' };
 export async function starHits(g, n = 50) {
   const a = (await stars()).filter(x => x.g === g), day = Math.floor(Date.now() / 864e5), out = [], full = a.filter(x => x.v?.length > 3);
   if (full.length > 2) { for (let r = 0; r < 4; r++) for (const x of full) out.push(channelSongs(x)[(r * 3 + day) % x.v.length]); return [...new Set(out)].slice(0, n); }

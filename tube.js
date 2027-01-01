@@ -53,6 +53,8 @@ async function fromChannel(t, norm) {
   return out.sort((a, b) => b[0] - a[0]).map(x => x[1]);
 }
 const fromKey = async (t, key) => (await json('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoCategoryId=10&maxResults=5&key=' + encodeURIComponent(key) + '&q=' + encodeURIComponent(`${t.artist} ${bare(t.title)} official`))).items.map(x => x.id.videoId).filter(Boolean);
+// أرقام الأغاني اللي فيديوها الرسمي جاهز ويه البرنامج
+export const ready = async keyOf => { await fromPack({ id: '' }, '', keyOf); return await packed || new Map(); };
 const busy = new Map();
 export function findVideo(t, { k, norm, key, keyOf }) {
   const e = cache()[k]; if (e?.v.length) return Promise.resolve(e.v[0]);
