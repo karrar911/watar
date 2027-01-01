@@ -85,17 +85,39 @@ export const stars = () => starsP ||= json('artists.json').catch(e => { starsP =
 // أغاني من قناة الفنان الرسمية، تشتغل كاملة مباشرة
 export const channelSongs = a => (a?.v || []).map(([v, title]) => ({ id: 'yt_' + v, source: 'youtube', kind: 'audio', title, artist: a.ar || a.n, album: '', genre: 'Arabic Pop', tags: [], duration: 0, artUrl: `https://i.ytimg.com/vi/${v}/hqdefault.jpg`, stream: '', download: '', yt: v, page: 'https://www.youtube.com/watch?v=' + v }));
 // أشهر أغاني النجوم: من كل فنان أغنية، وتتغير كل يوم
-export async function starHits(g, n = 25) {
+export async function starHits(g, n = 50) {
   const a = (await stars()).filter(x => x.g === g), day = Math.floor(Date.now() / 864e5), out = [], full = a.filter(x => x.v?.length > 3);
   if (full.length > 2) { for (let r = 0; r < 4; r++) for (const x of full) out.push(channelSongs(x)[(r * 3 + day) % x.v.length]); return [...new Set(out)].slice(0, n); }
   for (let r = 0; r < 4; r++) a.forEach((_, i) => { const x = a[(i * 5 + day) % a.length], h = a.length % 5 ? x : a[(i + day) % a.length], s = h.hits[(r + day) % h.hits.length]; if (s && !out.some(t => t.id === 'ap_' + s[0])) out.push(itTrack(...s)); });
   return out.slice(0, n);
 }
 const LESS = /\b(live|karaoke|instrumental|sped|slowed|voice memo|commentary)\b/i;
-export async function searchSongs(q, { artist = false, limit = 50, signal } = {}) {
-  const d = await json(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}${artist ? '&attribute=artistTerm' : ''}`, signal), seen = new Set();
-  return d.results.filter(x => { const k = (x.trackName.replace(/\s*[([].*$/, '') + '|' + x.artistName).toLowerCase(); return x.kind === 'song' && !LESS.test(x.trackName) && !seen.has(k) && seen.add(k); })
-    .map(x => itTrack(x.trackId, x.trackName, x.collectionName || '', x.primaryGenreName, x.artworkUrl100, x.previewUrl, x.trackViewUrl, x.artistName));
+const songList = (rows, seen = new Set()) => rows.filter(x => { if (x.kind !== 'song') return false; const k = (x.trackName.replace(/\s*[([].*$/, '') + '|' + x.artistName).toLowerCase(); return !LESS.test(x.trackName) && !seen.has(k) && seen.add(k); }).map(itRow);
+const itRow = x => itTrack(x.trackId, x.trackName, x.collectionName || '', x.primaryGenreName, x.artworkUrl100, x.previewUrl, x.trackViewUrl, x.artistName);
+const IT = 'https://itunes.apple.com/';
+export async function searchSongs(q, { limit = 200, signal } = {}) {
+  return songList((await json(`${IT}search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}`, signal)).results);
+}
+// كل أغاني الفنان وألبوماته: البحث يجيب الأشهر أول، وصفحته بـApple تكمل الباقي
+const artMemo = new Map();
+export async function artistAll(name, id, isHim) {
+  if (artMemo.has(name)) return artMemo.get(name);
+  const ask = `${IT}search?term=${encodeURIComponent(name)}&entity=song&attribute=artistTerm&limit=200`, first = json(ask);
+  if (!id) id = (await first).results.find(x => isHim(x.artistName))?.artistId;
+  const look = e => id ? json(`${IT}lookup?id=${id}&entity=${e}&limit=200`) : { results: [] };
+  const r = await Promise.allSettled([first, look('song'), look('album')]);
+  if (r[0].status === 'rejected' && r[1].status === 'rejected') throw r[0].reason;
+  const [a, b, c] = r.map(x => x.value?.results || []), his = a.filter(x => x.artistId === id || isHim(x.artistName)), names = new Set();
+  const albums = c.filter(x => x.wrapperType === 'collection').sort((x, y) => String(y.releaseDate).localeCompare(String(x.releaseDate)))
+    .filter(x => { const k = x.collectionName.toLowerCase(); return !names.has(k) && names.add(k); })
+    .map(x => ({ id: String(x.collectionId), title: x.collectionName, n: x.trackCount, year: String(x.releaseDate || '').slice(0, 4), artUrl: (x.artworkUrl100 || '').replace('100x100bb', '400x400bb') }));
+  const out = { songs: songList([...(his.length ? his : a), ...b]), albums };
+  if (r.every(x => x.status === 'fulfilled')) artMemo.set(name, out);
+  return out;
+}
+export async function appleAlbum(id) {
+  const d = (await json(`${IT}lookup?id=${encodeURIComponent(id)}&entity=song&limit=200`)).results, a = d.find(x => x.wrapperType === 'collection'); if (!a) throw new Error('الألبوم ما وصل');
+  return { title: a.collectionName, artist: a.artistName, tracks: d.filter(x => x.kind === 'song').map(itRow) };
 }
 
 /* ---------- Internet Archive ---------- */

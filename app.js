@@ -507,7 +507,7 @@ const SHELVES = [
 const FREE = { name: 'تتحمل كاملة وتشتغل بدون إنترنت', get: () => src.searchJamendo('pop') };
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v7:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v9:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -521,9 +521,9 @@ function taste() {
 async function loadShelves(mine, onShelf) {
   const want = [...SHELVES, ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['pop', 'rap', 'country', 'arabic', 'rnb', 'dance', 'rock', 'kpop', 'latin'].map(topShelf), FREE], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
-    if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 25) : (await src.chart(s.chart)).items.slice(0, 25); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
+    if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 50) : (await src.chart(s.chart)).items.slice(0, 50); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
-    const items = shuffled(r.filter(t => !seen.has(t.id) && (t.preview || !t.stream || t.duration > 60 && t.duration < 900))).slice(0, 14);
+    const items = shuffled(r.filter(t => !seen.has(t.id) && (t.preview || !t.stream || t.duration > 60 && t.duration < 900))).slice(0, 50);
     if (items.length < 3) return;
     items.forEach(t => seen.add(t.id)); got[i] = { name: s.name, items }; onShelf?.(got[i], i);
   }));
@@ -632,11 +632,12 @@ const pages = {
   async artist(name) {
     const no = viewNo, k = norm(name), st = (await src.stars().catch(() => [])).find(x => norm(x.n) === k), title = st?.ar || name; if (no !== viewNo) return;
     const own0 = known(src.channelSongs(st)), mine = lib().filter(t => norm(t.artist).includes(k)), got = known(mine).slice(0, 200);
-    const page = (a, w = '') => setView(head(title, a.length ? `أشهر ${songs(a.length)}` : 'جاي أجيب الأغاني…', a.length, a.length ? btn('save-list', 'plus', 'احفظها كبلاي ليست', title) : '', a[0] ? art(a[0], 'sq') : '') + w + (a.length ? listHTML(a) : '') + (got.length ? `<h2>بمكتبتك</h2>${listHTML(got)}` : ''));
+    let albums = []; const shelf = (h, a) => a.length ? `<h2>${h} (${a.length})</h2><div class="tiles">${a.map(x => tile('#applealbum/' + x.id, art(x, 'sq'), x.title, `${x.year} · ${songs(x.n)}`)).join('')}</div>` : '';
+    const page = (a, w = '') => setView(head(title, a.length ? `${songs(a.length)}${albums.length ? ` · ${albums.length} ألبوم وإصدار تحت` : ''}` : 'جاي أجيب الأغاني…', a.length, a.length ? btn('save-list', 'plus', 'احفظها كبلاي ليست', title) : '', a[0] ? art(a[0], 'sq') : '') + w + (a.length ? listHTML(a) : '') + (got.length ? `<h2>بمكتبتك</h2>${listHTML(got)}` : '') + shelf('ألبومات', albums.filter(x => x.n > 3)) + shelf('أغاني منفردة', albums.filter(x => x.n <= 3)));
     page(own0);
     try {
-      const all = await src.searchSongs(name, { artist: true, limit: 100 }); if (no !== viewNo) return;
-      const own = all.filter(t => norm(t.artist).includes(k) || lead(t.artist) === lead(name)), rest = known(preferMine(own.length ? own : all)), have = new Set(own0.map(t => norm(t.title))), a = own0.concat(rest.filter(t => !have.has(norm(t.title)))); a.length ? page(a) : setView(empty('ما لگيت أغاني لهذا الفنان', 'جرب اسمه بالإنگليزي بالبحث.'));
+      const d = await src.artistAll(name, st?.id, n => norm(n).includes(k) || lead(n) === lead(name)); if (no !== viewNo) return; albums = d.albums;
+      const rest = known(preferMine(d.songs)), have = new Set(own0.map(t => norm(t.title))), a = own0.concat(rest.filter(t => !have.has(norm(t.title)))); a.length ? page(a) : setView(empty('ما لگيت أغاني لهذا الفنان', 'جرب اسمه بالإنگليزي بالبحث.'));
     } catch { if (no === viewNo && !own0.length) page([], empty('الأغاني ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
   },
   async top(id) {
@@ -646,6 +647,12 @@ const pages = {
       const a = known(preferMine(await src.topSongs(t.id))); if (no !== viewNo) return;
       const x = $('.tops').scrollLeft; setView(topChips(t.id) + head(name, `${songs(a.length)} حسب ترتيب iTunes`, a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', name)) + listHTML(a)); $('.tops').scrollLeft = x;
     } catch { if (no === viewNo) setView(topChips(t.id) + `<h1>${name}</h1>` + empty('الأغاني ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
+  },
+  async applealbum(id) {
+    const no = viewNo; setView('<p class="wait">جاي أفتح الألبوم…</p>');
+    const d = await src.appleAlbum(id).catch(() => null); if (no !== viewNo) return; if (!d) return setView(empty('الألبوم ما وصل', 'تأكد من الإنترنت وجرب مرة ثانية.'));
+    const a = known(preferMine(d.tracks));
+    setView(head(d.title, `<a href="#artist/${encodeURIComponent(d.artist)}">${esc(d.artist)}</a> · ${songs(a.length)}`, a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', d.title), a[0] ? art(a[0], 'sq') : '') + listHTML(a));
   },
   async album(id) {
     const no = viewNo; setView('<p class="wait">جاي أفتح الألبوم…</p>');
