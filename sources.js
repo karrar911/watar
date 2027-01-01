@@ -78,6 +78,26 @@ export async function topSongs(id, want = 100) {
   topMemo.set(id, { at: Date.now(), full, list }); return list.slice(0, want);
 }
 
+/* ---------- المغنين المعروفين ---------- */
+const itTrack = (id, title, album, genre, pic, pre, page, artist) => ({ id: 'ap_' + id, source: 'apple', kind: 'audio', preview: true, title, artist, album, genre, tags: [], duration: 30, artUrl: (pic || '').replace('100x100bb', '400x400bb'), stream: pre || '', download: '', page });
+let starsP;
+export const stars = () => starsP ||= json('artists.json').catch(e => { starsP = null; throw e; });
+// أغاني من قناة الفنان الرسمية، تشتغل كاملة مباشرة
+export const channelSongs = a => (a?.v || []).map(([v, title]) => ({ id: 'yt_' + v, source: 'youtube', kind: 'audio', title, artist: a.ar || a.n, album: '', genre: 'Arabic Pop', tags: [], duration: 0, artUrl: `https://i.ytimg.com/vi/${v}/hqdefault.jpg`, stream: '', download: '', yt: v, page: 'https://www.youtube.com/watch?v=' + v }));
+// أشهر أغاني النجوم: من كل فنان أغنية، وتتغير كل يوم
+export async function starHits(g, n = 25) {
+  const a = (await stars()).filter(x => x.g === g), day = Math.floor(Date.now() / 864e5), out = [], full = a.filter(x => x.v?.length > 3);
+  if (full.length > 2) { for (let r = 0; r < 4; r++) for (const x of full) out.push(channelSongs(x)[(r * 3 + day) % x.v.length]); return [...new Set(out)].slice(0, n); }
+  for (let r = 0; r < 4; r++) a.forEach((_, i) => { const x = a[(i * 5 + day) % a.length], h = a.length % 5 ? x : a[(i + day) % a.length], s = h.hits[(r + day) % h.hits.length]; if (s && !out.some(t => t.id === 'ap_' + s[0])) out.push(itTrack(...s)); });
+  return out.slice(0, n);
+}
+const LESS = /\b(live|karaoke|instrumental|sped|slowed|voice memo|commentary)\b/i;
+export async function searchSongs(q, { artist = false, limit = 50, signal } = {}) {
+  const d = await json(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}${artist ? '&attribute=artistTerm' : ''}`, signal), seen = new Set();
+  return d.results.filter(x => { const k = (x.trackName.replace(/\s*[([].*$/, '') + '|' + x.artistName).toLowerCase(); return x.kind === 'song' && !LESS.test(x.trackName) && !seen.has(k) && seen.add(k); })
+    .map(x => itTrack(x.trackId, x.trackName, x.collectionName || '', x.primaryGenreName, x.artworkUrl100, x.previewUrl, x.trackViewUrl, x.artistName));
+}
+
 /* ---------- Internet Archive ---------- */
 const LICENSED = 'licenseurl:(*creativecommons* OR *publicdomain*)';
 const clean = q => q.replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').trim();
@@ -142,11 +162,17 @@ export async function albumTracks(id) {
 }
 
 // حفلات كاملة: فنانين سامحين لجمهورهم يسجل ويتبادل حفلاتهم، وأغلبها FLAC. نستثني اللي للسماع بس
-export async function searchLive(q, { rows = 60, signal } = {}) {
-  const words = clean(q || ''), p = new URLSearchParams({ q: `collection:etree AND mediatype:etree AND NOT collection:stream_only${words ? ` AND (creator:(${words}) OR title:(${words}))` : ''}`, rows: words ? rows : 300, output: 'json' });
+export const FREE_SETS = {
+  live: { name: 'حفلات FLAC', q: 'collection:etree AND mediatype:etree AND NOT collection:stream_only' },
+  fma: { name: 'Free Music Archive', q: 'mediatype:audio AND (collection:freemusicarchive OR subject:"free music archive")' },
+  musopen: { name: 'Musopen كلاسيك', q: 'mediatype:audio AND musopen' },
+  net: { name: 'ألبومات مستقلة FLAC', q: 'collection:netlabels AND format:Flac' },
+};
+export async function searchLive(q, { set = 'live', rows = 60, signal } = {}) {
+  const words = clean(q || ''), p = new URLSearchParams({ q: `${FREE_SETS[set].q}${words ? ` AND (creator:(${words}) OR title:(${words}))` : ''}`, rows: words ? rows : 300, output: 'json' });
   for (const f of ['identifier', 'title', 'creator', 'date']) p.append('fl[]', f); p.append('sort[]', 'downloads desc');
-  const seen = new Set(), all = ((await json(`${IA}/advancedsearch.php?${p}`, signal)).response?.docs || []).map(x => ({ id: x.identifier, artist: one(x.creator), title: one(x.creator) || one(x.title), sub: one(x.title).replace(/^.*? Live at /, '').replace(/ on (\d{4}).*$/, ' · $1'), artUrl: `${IA}/services/img/${encodeURIComponent(x.identifier)}` }));
-  return words ? all : all.filter(x => !seen.has(x.artist) && seen.add(x.artist)).slice(0, rows);
+  const seen = new Set(), all = ((await json(`${IA}/advancedsearch.php?${p}`, signal)).response?.docs || []).map(x => ({ id: x.identifier, artist: one(x.creator), title: set === 'live' ? one(x.creator) || one(x.title) : one(x.title), sub: set !== 'live' ? one(x.creator) : one(x.title).replace(/^.*? Live at /, '').replace(/ on (\d{4}).*$/, ' · $1'), artUrl: `${IA}/services/img/${encodeURIComponent(x.identifier)}` }));
+  return words ? all : all.filter(x => !x.artist || !seen.has(x.artist) && seen.add(x.artist)).slice(0, rows);
 }
 
 /* ---------- Jamendo عن طريق بحث Openverse المفتوح ---------- */

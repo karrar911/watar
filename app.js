@@ -159,6 +159,7 @@ async function step(d, auto = false) {
     else if (prefs.autoplay && await extend()) { /* كمّلنا بأغاني مشابهة */ }
     else { if (!auto) toast('هاي آخر أغنية بالقائمة'); return; }
   }
+  if (auto && iOS && document.hidden) { const i = queue.findIndex((id, n) => n >= pos + d && T(id) && !tubeable(T(id))); if (i > pos) { pos = i; return load(true, false, { auto }); } }
   pos = Math.max(0, pos + d); await load(true, false, { auto });
 }
 async function extend() {
@@ -170,6 +171,10 @@ async function extend() {
   }
   queue.push(...more.map(x => x.id)); return more.length > 0;
 }
+// الآيفون يوگف يوتيوب بالخلفية: بالخلفية ننتقل للأغاني اللي تكمل، ولما ترجع نكمّل اللي وگفت
+const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+let paused4bg = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) paused4bg = media === tube && !media.paused; else if (paused4bg) { paused4bg = false; setTimeout(() => { if (media === tube && media.paused) media.play(); }, 400); } });
 const toggle = () => { if (!cur()) return; sync.act(); if (!media.getAttribute('src')) return load(true); media.paused ? media.play().catch(fail) : media.pause(); };
 
 for (const m of [audio, video, tube]) {
@@ -202,7 +207,7 @@ function paintPlayer() {
 }
 function paintState() {
   const on = !media.paused;
-  document.body.classList.toggle('playing', on);
+  document.body.classList.toggle('playing', on); shell?.postMessage('playing|' + (on ? 1 : 0));
   for (const b of document.querySelectorAll('[data-act=toggle]')) { b.innerHTML = ic(on ? 'pause' : 'play'); b.setAttribute('aria-label', on ? 'إيقاف مؤقت' : 'تشغيل'); }
   for (const b of document.querySelectorAll('[data-act=shuffle]')) b.classList.toggle('on', prefs.shuffle);
   for (const b of document.querySelectorAll('[data-act=repeat]')) { b.classList.toggle('on', prefs.repeat !== 'off'); b.dataset.one = prefs.repeat === 'one' ? '1' : ''; }
@@ -456,7 +461,7 @@ function rowHTML(t, i, ctx) {
   const state = dl ? `<span class="dl" style="--p:${loading.get(t.id)}" title="جاي يتحمّل"></span>`
     : t.hasFile ? `<span class="ok" title="محفوظة بالجهاز">${ic('check')}</span>`
     : t.download ? `<button class="ib" data-act="download" data-id="${esc(t.id)}" aria-label="تحميل ${esc(t.title)}" title="تحميل${t.format ? ' · ' + esc(t.format) : ''}">${ic('down')}</button>`
-    : miss ? `<button class="ib need" data-act="attach" data-id="${esc(t.id)}" aria-label="أضف ملف ${esc(t.title)}" title="أضف ملفها من جهازك">${ic('file')}</button>` : '<span class="ok"></span>';
+    : `<button class="ib nodl" data-act="nodl" data-id="${esc(t.id)}" aria-label="تحميل ${esc(t.title)}" title="ليش ما تتحمل؟">${ic('down')}</button>`;
   return `<li class="row${miss && !navigator.onLine ? ' miss' : ''}" data-row="${esc(t.id)}">
     <button class="hit" data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}"><span class="no">${i + 1}</span>${art(t)}
       <span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist || 'فنان غير معروف')}</small></span></button>
@@ -496,13 +501,13 @@ const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).s
 
 /* ================= مقترحات الرئيسية ================= */
 const SHELVES = [
-  { name: 'بوب تتحمل كاملة', get: () => src.searchJamendo('pop') },
-  { name: 'بوب كاملة من فنانين مستقلين', g: 'Pop' }, { name: 'كاملة ورائجة من فنانين مستقلين', get: () => src.trending('', 30) },
-  { name: 'نغمات عربية كاملة', get: () => src.searchAudius('arabic', { limit: 30 }) },
+  { name: 'أشهر أغاني البوب', get: () => src.starHits('pop') }, { name: 'أشهر الأغاني العربية', get: () => src.starHits('arabic') },
+  { name: 'أشهر أغاني الراب', get: () => src.starHits('rap') }, { name: 'أشهر أغاني الكانتري', get: () => src.starHits('country') },
 ];
+const FREE = { name: 'تتحمل كاملة وتشتغل بدون إنترنت', get: () => src.searchJamendo('pop') };
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v5:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v7:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -514,11 +519,11 @@ function taste() {
 }
 // كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
 async function loadShelves(mine, onShelf) {
-  const want = [topShelf('pop'), ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['rap', 'country', 'arabic', 'rnb', 'dance', 'electronic', 'rock', 'kpop', 'latin'].map(topShelf), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
+  const want = [...SHELVES, ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['pop', 'rap', 'country', 'arabic', 'rnb', 'dance', 'rock', 'kpop', 'latin'].map(topShelf), FREE], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
     if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 25) : (await src.chart(s.chart)).items.slice(0, 25); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
-    const items = shuffled(r.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
+    const items = shuffled(r.filter(t => !seen.has(t.id) && (t.preview || !t.stream || t.duration > 60 && t.duration < 900))).slice(0, 14);
     if (items.length < 3) return;
     items.forEach(t => seen.add(t.id)); got[i] = { name: s.name, items }; onShelf?.(got[i], i);
   }));
@@ -530,6 +535,17 @@ const cardHTML = (t, i, rank) => `<div class="card"><button data-act="play" data
 function shelfHTML(s) {
   const ranked = s.chart || s.top, items = ranked ? preferMine(s.items) : s.items, key = 'L' + ++listNo; known(items); lists.set(key, { ids: items.map(t => t.id), shown: 0 });
   return `<h2>${esc(s.name)}${ranked ? ` <a class="all" href="#${s.top ? 'top/' + s.top : 'chart/' + s.chart}">${s.top ? 'شوف الـ100' : 'أول 50'}</a>` : ''}</h2><div class="shelf" data-list="${key}">${items.map((t, i) => cardHTML(T(t.id), i, ranked)).join('')}</div>`;
+}
+// المغنين: المفضلين عندك من مكتبتك أول، وبعدهم المشاهير
+const starHTML = (name, pic, label) => `<a class="star" href="#artist/${encodeURIComponent(name)}"><span class="art"><i>${esc(name[0])}</i>${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : ''}</span><b dir="auto">${esc(label || name)}</b></a>`;
+async function fillStars() {
+  const box = $('#stars'), by = new Map(); if (!box) return;
+  for (const t of tracks.values()) { const n = String(t.artist || '').split(/,|;/)[0].trim(), k = norm(n); if (!k) continue; const e = by.get(k) || { n, c: 0, pic: '' }; e.c += t.liked ? 2 : 1; e.pic ||= t.artUrl; by.set(k, e); }
+  const fav = [...by.entries()].filter(e => e[1].c >= 6).sort((a, b) => b[1].c - a[1].c).slice(0, 15), all = await src.stars().catch(() => []);
+  const pic = k => all.find(x => norm(x.n) === k)?.hits[0][4].replace('100x100bb', '300x300bb');
+  const row = a => `<div class="stars">${a.join('')}</div>`;
+  const big = g => all.filter(x => x.g === g).map(x => starHTML(x.n, x.hits[0][4].replace('100x100bb', '300x300bb'), x.ar));
+  box.innerHTML = (fav.length ? `<h2>مغنينك المفضلين</h2>${row(fav.map(([k, e]) => starHTML(e.n, e.pic || pic(k))))}` : '') + (all.length ? `<h2>مغنين مشاهير</h2>${row([...big('pop'), ...big('rap'), ...big('country')])}<h2>مغنين عرب</h2>${row(big('arabic'))}` : '');
 }
 async function fillShelves() {
   const no = viewNo, box = $('#sug'), mine = taste(), here = () => no === viewNo && box?.isConnected;
@@ -577,13 +593,14 @@ const pages = {
       <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
       ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
-      ${topChips()}<section class="set"><h2>حفلات كاملة بجودة FLAC</h2><p>فنانين سامحين بتحميل حفلاتهم، وتسمعها بدون إنترنت.</p><div class="acts"><button class="btn" data-act="go-live">${ic('down')} تصفح الحفلات</button></div></section><section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
+      <section id="stars" aria-label="مغنين"></section>
+      ${topChips()}<section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section><section class="set"><h2>ألبومات تتحمل كاملة</h2><p>حفلات لمشاهير مثل John Mayer وMaroon 5، وFree Music Archive وMusopen. تسمعها بدون إنترنت وبالخلفية.</p><div class="acts"><button class="btn" data-act="go-live">${ic('down')} تصفح الألبومات</button></div></section>
       ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
-    fillShelves();
+    fillStars(); fillShelves();
   },
   search() {
     setView(`<form class="sbox" role="search">${ic('search')}<input id="q" type="search" dir="auto" placeholder="شنو تريد تسمع؟" value="${esc(searchQ)}" aria-label="بحث" autocomplete="off" enterkeyhint="search"></form>
-      <div class="chips">${[['songs', 'أغاني'], ['free', 'مسموح تحميلها'], ['live', 'حفلات FLAC'], ['albums', 'ألبومات كاملة'], ['videos', 'فيديوهات'], ['mine', 'بمكتبتي']].map(([k, n]) => `<button class="chip${searchTab === k ? ' on' : ''}" data-act="stab" data-id="${k}">${n}</button>`).join('')}</div><div id="res"></div>`);
+      <div class="chips">${[['songs', 'أغاني'], ['free', 'مسموح تحميلها'], ['live', 'ألبومات تتحمل'], ['albums', 'ألبومات كاملة'], ['videos', 'فيديوهات'], ['mine', 'بمكتبتي']].map(([k, n]) => `<button class="chip${searchTab === k ? ' on' : ''}" data-act="stab" data-id="${k}">${n}</button>`).join('')}</div><div id="res"></div>`);
     runSearch(); if (!searchQ && matchMedia('(min-width:800px)').matches) $('#q').focus();
   },
   library() {
@@ -611,6 +628,16 @@ const pages = {
     const a = p.trackIds.map(T).filter(Boolean);
     setView(head(p.name, songs(a.length) + (p.by ? ` · ${esc(p.by)}` : ''), a.length, (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : '') + btn('rename-pl', 'more', 'تغيير الاسم', id) + btn('del-pl', 'close', 'حذف', id), plPic(p)) +
       (a.length ? listHTML(a, 'pl:' + id) : empty('هاي القائمة فارغة', 'من أي أغنية اضغط النقاط الثلاث، وبعدها «أضف لبلاي ليست».', `<a class="btn pri" href="#search">${ic('search')} دور على أغاني</a>`)));
+  },
+  async artist(name) {
+    const no = viewNo, k = norm(name), st = (await src.stars().catch(() => [])).find(x => norm(x.n) === k), title = st?.ar || name; if (no !== viewNo) return;
+    const own0 = known(src.channelSongs(st)), mine = lib().filter(t => norm(t.artist).includes(k)), got = known(mine).slice(0, 200);
+    const page = (a, w = '') => setView(head(title, a.length ? `أشهر ${songs(a.length)}` : 'جاي أجيب الأغاني…', a.length, a.length ? btn('save-list', 'plus', 'احفظها كبلاي ليست', title) : '', a[0] ? art(a[0], 'sq') : '') + w + (a.length ? listHTML(a) : '') + (got.length ? `<h2>بمكتبتك</h2>${listHTML(got)}` : ''));
+    page(own0);
+    try {
+      const all = await src.searchSongs(name, { artist: true, limit: 100 }); if (no !== viewNo) return;
+      const own = all.filter(t => norm(t.artist).includes(k) || lead(t.artist) === lead(name)), rest = known(preferMine(own.length ? own : all)), have = new Set(own0.map(t => norm(t.title))), a = own0.concat(rest.filter(t => !have.has(norm(t.title)))); a.length ? page(a) : setView(empty('ما لگيت أغاني لهذا الفنان', 'جرب اسمه بالإنگليزي بالبحث.'));
+    } catch { if (no === viewNo && !own0.length) page([], empty('الأغاني ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
   },
   async top(id) {
     const t = src.TOPS.find(x => x.id === id) || src.TOPS[0], no = viewNo, name = 'أفضل 100 ' + t.name; setView(topChips(t.id) + `<h1>${name}</h1><p class="wait">جاي أجيب الأغاني…</p>`);
@@ -650,7 +677,7 @@ let sCtl;
 async function runSearch() {
   const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
   const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
-  if (!q && searchTab === 'live') { show('<p class="wait">جاي أجيب الحفلات…</p>'); try { show(liveHTML(await src.searchLive('', { signal: c.signal }))); } catch (e) { if (e.name !== 'AbortError') show(empty('الحفلات ما وصلت', 'جرب مرة ثانية بعد شوية.')); } return; }
+  if (!q && searchTab === 'live') { show(freeTop() + '<p class="wait">جاي أجيب الألبومات…</p>'); try { show(freeTop() + liveHTML(await src.searchLive('', { set: freeSet, signal: c.signal })) + freeSites); } catch (e) { if (e.name !== 'AbortError') show(freeTop() + empty('الألبومات ما وصلت', 'جرب مرة ثانية بعد شوية.')); } return; }
   if (!q) {
     show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<p class="wait">جاي أجيب الأغاني…</p>`);
     try { const a = known(preferMine(await src.topSongs('pop'))); show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<h2>بوب</h2>${listHTML(a)}`); } catch { show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}`); }
@@ -662,15 +689,16 @@ async function runSearch() {
   show(top + '<p class="wait">جاي أدور…</p>');
   try {
     if (searchTab === 'live') {
-      const a = await src.searchLive(q, { signal: c.signal }); show(a.length ? liveHTML(a) : empty('ماكو حفلات مسموحة بهذا الاسم', 'جرب اسم الفنان بالإنگليزي.'));
+      const a = await src.searchLive(q, { set: freeSet, signal: c.signal }); show(freeTop() + (a.length ? liveHTML(a) : empty('ماكو ألبومات مسموحة بهذا الاسم', 'جرب مصدر ثاني من فوق، أو اكتب الاسم بالإنگليزي.')) + freeSites);
     } else if (searchTab === 'albums' || searchTab === 'videos') {
       const a = await src.searchArchive(q, { video: searchTab === 'videos', signal: c.signal });
       show(a.length ? `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.artist)).join('')}</div>` : empty('ما لگيت شي بهذا الاسم', 'جرب كلمة ثانية أو اكتبها بالإنگليزي.'));
     } else {
-      const two = await Promise.allSettled([src.searchAudius(q, { onlyDownload: searchTab === 'free', signal: c.signal }), src.searchJamendo(q, { signal: c.signal })]); if (c.signal.aborted) return;
-      if (two.every(x => x.status === 'rejected')) throw two[0].reason;
-      const [x, y] = two.map(r => r.value || []), a = known(x.slice(0, 12).concat(y, x.slice(12)));
-      show(top + (a.length ? `<h2>من الإنترنت</h2>${listHTML(a)}` : empty('ما لگيتها بالمصادر المفتوحة', 'أغاني الشركات الكبيرة أغلبها ما موجودة هنا. إذا عندك ملفها أضفه من جهازك.', btn('add-files', 'plus', 'أضف ملف'))));
+      const free = searchTab === 'free', opt = { signal: c.signal };
+      const r = await Promise.allSettled([free ? [] : src.searchSongs(q, opt), src.searchAudius(q, { ...opt, onlyDownload: free }), src.searchJamendo(q, opt)]); if (c.signal.aborted) return;
+      if (r.every(x => x.status === 'rejected' || !x.value.length) && r.some(x => x.status === 'rejected')) throw r.find(x => x.status === 'rejected').reason;
+      const [big, x, y] = r.map(v => v.value || []), a = known(preferMine(big)), b = known(x.slice(0, 12).concat(y, x.slice(12)));
+      show(top + (a.length ? `<h2>أغاني</h2>${listHTML(a)}` : '') + (b.length ? `<h2>${free ? 'مسموح تحميلها' : 'من فنانين مستقلين'}</h2>${listHTML(b)}` : '') || empty('ما لگيت شي بهذا الاسم', 'جرب اسم الأغنية أو الفنان بالإنگليزي.', btn('add-files', 'plus', 'أضف ملف')));
     }
   } catch (e) { if (e.name !== 'AbortError') show(top + empty(navigator.onLine ? 'المصدر ما رد' : 'ماكو إنترنت', navigator.onLine ? 'جرب مرة ثانية بعد شوية.' : 'البحث بمكتبتك يشتغل، والباقي يحتاج إنترنت.')); }
 }
@@ -696,7 +724,7 @@ const mi = (act, icon, label, id, x = '') => `<button data-act="${act}" data-id=
 function menu(id, ctx) {
   const t = T(id), inLib = tracks.has(id);
   modal(`<div class="mhead">${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></span></div><div class="menu">
-    ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}
+    ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}${t.artist ? mi('go-artist', 'heart', 'أغاني هذا الفنان', id) : ''}
     ${!t.hasFile && t.download ? mi('download', 'down', 'تحميل', id) : ''}${!t.hasFile ? mi('attach', 'file', 'أضف ملفها من جهازي', id) + (t.stream ? '' : mi('find', 'search', 'دور عليها بالمصادر المفتوحة', id)) : ''}
     ${!t.hasFile && (t.preview || !t.stream) ? mi('yt', 'video', 'غيّر فيديو الأغنية', id) : ''}${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
     ${ctx?.startsWith('pl:') ? mi('from-pl', 'close', 'شيلها من هاي القائمة', id, `data-pl="${esc(ctx.slice(3))}"`) : ''}
@@ -734,6 +762,9 @@ shell?.addEventListener('message', e => {
   if (e.data === 'yt-closed|') { if (cur()?.id === pickFor && cur().preview && !media.getAttribute('src')) load(true, false, { yt: '' }); return; }
   const v = String(e.data).match(/^yt-pick\|([\w-]{11})$/)?.[1], t = T(pickFor); if (v && t) useVideo(t, v).catch(fail); });
 
+let freeSet = 'live';
+const freeTop = () => `<div class="chips">${Object.entries(src.FREE_SETS).map(([k, v]) => `<button class="chip${freeSet === k ? ' on' : ''}" data-act="free-set" data-id="${k}">${v.name}</button>`).join('')}</div>`;
+const freeSites = `<section class="set"><h2>مواقع ثانية تحمّل منها</h2><p>هاي المواقع ما تسمح لوتر يبحث بيها. نزّل الملف من الموقع، وبعدها ضيفه لوتر ويشتغل بدون إنترنت.</p><div class="acts">${[['Pixabay', 'https://pixabay.com/music/'], ['Bandcamp', 'https://bandcamp.com/discover'], ['SoundCloud', 'https://soundcloud.com/search'], ['Musopen', 'https://musopen.org/music/']].map(([n, u]) => `<a class="btn" href="${u}" target="_blank" rel="noopener">${n}</a>`).join('')}${btn('add-files', 'plus', 'أضف ملفات نزّلتها', '', 'pri')}</div></section>`;
 const liveHTML = a => `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.sub)).join('')}</div>`;
 
 const acts = {
@@ -760,6 +791,12 @@ const acts = {
   lyr: s => { sync.act(); media.currentTime = Math.max(0, +s - (cur().lyOff || 0)); if (media.paused) media.play().catch(fail); },
   'ly-off': async d => { const t = cur(); t.lyOff = Math.round(((t.lyOff || 0) + +d) * 10) / 10; paintTune(); if (tracks.has(t.id)) await save(t); },
   'ly-now': async () => { const t = cur(), l = lyFirst; if (l === null) return; t.lyOff = Math.round((l - media.currentTime) * 10) / 10; paintTune(); lyPaint?.(media.currentTime + t.lyOff, true); if (tracks.has(t.id)) await save(t); },
+  nodl: id => {
+    const t = T(id); modal(`<div class="ask"><h2>«${esc(t.title)}» ما مسموح تحميلها</h2><p>${t.source === 'audius' ? 'صاحب الأغنية ما فتح التحميل.' : 'هاي من أغاني الشركات، تسمعها كاملة أونلاين.'} إذا عندك ملفها، ضيفه وتشتغل بدون إنترنت وبالخلفية.</p><div class="acts">${btn('attach', 'file', 'أضف ملفها', id, 'pri')}${t.page && t.source === 'apple' ? `<a class="btn" href="${esc(t.page)}" target="_blank" rel="noopener">صفحتها بـApple</a>` : ''}${btn('live-of', 'down', 'حفلات الفنان المسموح تحميلها', id)}<button class="btn" data-act="close">إغلاق</button></div></div>`);
+  },
+  'live-of': id => { const t = T(id); dlg.close(); closeSheet(); searchTab = 'live'; freeSet = 'live'; searchQ = String(t.artist || '').split(/,|&|;/)[0].trim(); route === 'search' ? go() : location.hash = 'search'; },
+  'go-artist': id => { dlg.close(); closeSheet(); location.hash = 'artist/' + encodeURIComponent(String(T(id).artist || '').split(/,|;/)[0].trim()); },
+  'free-set': k => { freeSet = k; return runSearch(); },
   'go-live': () => { searchTab = 'live'; searchQ = ''; location.hash = 'search'; },
   'open-lyr': () => { if (!cur()) return; prefs.mode = 'lyrics'; savePrefs(); openSheet(); paintMode(); },
   'tube-close': () => { sync.act(); media.pause(); document.body.classList.add('tube-shut'); },
