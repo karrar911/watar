@@ -37,6 +37,23 @@ export async function trending(genre, limit = 40) {
   return (d.data || []).filter(auOk).map(auTrack);
 }
 
+/* ---------- الرائج حسب البلد: ترتيب Apple Music الرسمي ---------- */
+// الصوت مقطع 30 ثانية توفره Apple، بدون تحميل
+export const CHARTS = { us: 'رائجة في أمريكا', iq: 'رائجة في العراق' };
+export async function chart(c) {
+  const { feed } = await json(`charts/${c}.json`), list = feed.results;
+  const info = new Map();
+  try {
+    const d = await json(`https://itunes.apple.com/lookup?id=${list.map(x => x.id).join(',')}&country=${c}&entity=song`);
+    for (const x of d.results) info.set(String(x.trackId), x);
+  } catch (e) { console.warn('lookup', e); }
+  return { updated: feed.updated, items: list.map(x => {
+    const i = info.get(x.id) || {};
+    return { id: 'ap_' + x.id, source: 'apple', kind: 'audio', preview: true, title: x.name, artist: x.artistName, album: i.collectionName || '',
+      genre: i.primaryGenreName || '', tags: [], duration: 30, artUrl: x.artworkUrl100.replace('100x100bb', '400x400bb'), stream: i.previewUrl || '', download: '', page: x.url };
+  }) };
+}
+
 /* ---------- Internet Archive ---------- */
 const LICENSED = 'licenseurl:(*creativecommons* OR *publicdomain*)';
 const clean = q => q.replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').trim();

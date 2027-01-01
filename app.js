@@ -111,6 +111,7 @@ async function load(autoplay) {
   const next = t.kind === 'video' ? video : audio;
   if (next !== media) { media.removeAttribute('src'); media.load(); media = next; }
   document.body.classList.toggle('is-video', t.kind === 'video');
+  if (t.preview && !t.hasFile && !load.told) { load.told = true; toast('هذا مقطع 30 ثانية. أضف ملف الأغنية من ⋯ حتى تسمعها كاملة.'); }
   curUrl = url; media.src = url; media.volume = prefs.volume;
   paintPlayer(); markRows();
   if (autoplay) media.play().catch(e => { if (e.name === 'NotAllowedError') toast('اضغط تشغيل حتى تبدأ'); });
@@ -363,7 +364,7 @@ function rowHTML(t, i, ctx) {
     <button class="hit" data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}"><span class="no">${i + 1}</span>${art(t)}
       <span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist || 'فنان غير معروف')}</small></span></button>
     <span class="al" dir="auto">${esc(t.album || t.genre || '')}</span>
-    ${t.kind === 'video' ? `<span class="tag">فيديو</span>` : t.format && (t.hasFile || t.download) ? `<span class="tag">${esc(t.format)}</span>` : '<span class="tag none"></span>'}
+    ${t.preview && !t.hasFile ? '<span class="tag">30 ثانية</span>' : t.kind === 'video' ? `<span class="tag">فيديو</span>` : t.format && (t.hasFile || t.download) ? `<span class="tag">${esc(t.format)}</span>` : '<span class="tag none"></span>'}
     <button class="ib like${t.liked ? ' on' : ''}" data-act="like" data-id="${esc(t.id)}" aria-pressed="${!!t.liked}" aria-label="لايك">${ic('heart')}</button>
     ${state}<span class="du">${t.duration ? mmss(t.duration) : ''}</span>
     <button class="ib" data-act="menu" data-id="${esc(t.id)}" data-ctx="${esc(ctx || '')}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></li>`;
@@ -399,12 +400,16 @@ const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).s
 
 /* ================= مقترحات الرئيسية ================= */
 const SHELVES = [
-  { name: 'رائجة هسه', get: () => src.trending('', 30) },
+  { name: 'كاملة من فنانين مستقلين', get: () => src.trending('', 30) },
   { name: 'نغمات عربية', get: () => src.searchAudius('arabic', { limit: 30 }) },
   { name: 'راب وهيب هوب', g: 'Hip-Hop/Rap' }, { name: 'إلكترونيك ورقص', g: 'Electronic' }, { name: 'بوب', g: 'Pop' },
   { name: 'هدوء ودراسة', g: 'Lo-Fi' }, { name: 'روك', g: 'Rock' },
 ];
-let shelfCache = null;
+let shelfCache = null; const shelfKey = mine => 'v2:' + mine.join();
+// إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
+function preferMine(items) {
+  const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
+}
 function taste() {
   const n = {};
   for (const t of tracks.values()) { const g = src.knownGenre(t.genre); if (g) n[g] = (n[g] || 0) + (t.liked ? 3 : 1) + (t.plays || 0); }
@@ -412,21 +417,22 @@ function taste() {
 }
 // كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
 async function loadShelves(mine, onShelf) {
-  const want = [...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
+  const want = [...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
+    if (s.chart) { const items = (await src.chart(s.chart)).items.slice(0, 25); got[i] = { name: s.name, chart: s.chart, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
     const items = shuffled(r.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
     if (items.length < 3) return;
     items.forEach(t => seen.add(t.id)); got[i] = { name: s.name, items }; onShelf?.(got[i], i);
   }));
   const list = got.filter(Boolean); if (!list.length) throw new Error('ما وصلت مقترحات');
-  shelfCache = { key: mine.join(), at: Date.now(), list };
+  shelfCache = { key: shelfKey(mine), at: Date.now(), list };
   try { localStorage.setItem('watar-shelves', JSON.stringify(shelfCache)); } catch {}
 }
-const cardHTML = t => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
+const cardHTML = (t, i, rank) => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span>${t.preview && !t.hasFile ? '<span class="pv">30 ثانية</span>' : ''}<b dir="auto">${rank ? `<bdi class="rk">${i + 1}.</bdi> ` : ''}${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
 function shelfHTML(s) {
-  const key = 'L' + ++listNo; lists.set(key, { ids: s.items.map(t => t.id), shown: 0 }); known(s.items);
-  return `<h2>${esc(s.name)}</h2><div class="shelf" data-list="${key}">${s.items.map(t => cardHTML(T(t.id))).join('')}</div>`;
+  const items = s.chart ? preferMine(s.items) : s.items, key = 'L' + ++listNo; known(items); lists.set(key, { ids: items.map(t => t.id), shown: 0 });
+  return `<h2>${esc(s.name)}${s.chart ? ` <a class="all" href="#chart/${s.chart}">أول 50</a>` : ''}</h2><div class="shelf" data-list="${key}">${items.map((t, i) => cardHTML(T(t.id), i, s.chart)).join('')}</div>`;
 }
 async function fillShelves() {
   const no = viewNo, box = $('#sug'), mine = taste(), here = () => no === viewNo && box?.isConnected;
@@ -434,7 +440,7 @@ async function fillShelves() {
   const fail = (h, p) => { if (here()) box.innerHTML = empty(h, p, btn('retry-sug', 'repeat', 'جرب مرة ثانية')); };
   if (!navigator.onLine) return fail('المقترحات تحتاج إنترنت', 'أغانيك المحمّلة تشتغل عادي.');
   if (!shelfCache) try { shelfCache = JSON.parse(localStorage.getItem('watar-shelves')); } catch {}
-  if (shelfCache?.key === mine.join() && shelfCache.list?.length) {
+  if (shelfCache?.key === shelfKey(mine) && shelfCache.list?.length) {
     box.innerHTML = shelfCache.list.map(shelfHTML).join('');
     if (Date.now() - shelfCache.at > 18e5) loadShelves(mine).catch(() => {});
     return;
@@ -456,6 +462,14 @@ function setView(html) { view.innerHTML = html; for (const ul of view.querySelec
 const pageIds = () => lists.get($('[data-list]', view)?.dataset.list)?.ids || [];
 
 const pages = {
+  async chart(c) {
+    if (!src.CHARTS[c]) return go('home');
+    const no = viewNo; setView(`<h1>${src.CHARTS[c]}</h1><p class="wait">جاي أجيب الترتيب…</p>`);
+    try {
+      const d = await src.chart(c); if (no !== viewNo) return; const a = known(preferMine(d.items)), day = new Date(d.updated).toLocaleDateString('ar-IQ', { day: 'numeric', month: 'long' });
+      setView(head(src.CHARTS[c], `أكثر ${songs(a.length)} استماعاً على Apple Music · تحديث ${day}`, a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', src.CHARTS[c])) + listHTML(a));
+    } catch { if (no === viewNo) setView(`<h1>${src.CHARTS[c]}</h1>` + empty('الترتيب ما وصل', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
+  },
   home() {
     const recent = [...tracks.values()].filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 8);
     const files = [...tracks.values()].filter(t => t.hasFile).length, h = new Date().getHours();
@@ -575,7 +589,7 @@ function menu(id, ctx) {
   modal(`<div class="mhead">${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></span></div><div class="menu">
     ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}
     ${!t.hasFile && t.download ? mi('download', 'down', 'تحميل', id) : ''}${!t.hasFile ? mi('attach', 'file', 'أضف ملفها من جهازي', id) + (t.stream ? '' : mi('find', 'search', 'دور عليها بالمصادر المفتوحة', id)) : ''}
-    ${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
+    ${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
     ${ctx?.startsWith('pl:') ? mi('from-pl', 'close', 'شيلها من هاي القائمة', id, `data-pl="${esc(ctx.slice(3))}"`) : ''}
     ${t.hasFile && t.source !== 'local' ? mi('drop-file', 'close', 'احذف الملف وخلي الاسم', id) : ''}${inLib ? mi('remove', 'close', 'احذفها من المكتبة', id) : ''}</div>`);
 }

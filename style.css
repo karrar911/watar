@@ -84,3 +84,6 @@ dialog{border:0;background:var(--bg2);color:var(--tx);border-radius:18px;padding
 @media(max-width:800px){.card{flex-basis:142px}}
 .card b,.card small{text-align:right}.card small{padding:0 0 0 32px}
 .card>.ib{left:4px;right:auto}
+.pv{position:absolute;top:20px;left:20px;background:#121314d9;color:var(--tx);font-size:.72rem;padding:3px 8px;border-radius:20px}
+.rk{color:var(--mut);font-weight:400}h2 .all{font-size:.85rem;font-weight:400;color:var(--acc);margin-inline-start:10px}
+.menu a{display:flex;align-items:center;gap:12px;padding:12px;color:inherit;text-decoration:none;border-radius:10px}.menu a:hover{background:var(--bg3)}
