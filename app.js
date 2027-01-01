@@ -106,7 +106,7 @@ const shell = window.chrome?.webview;   // برنامج الويندوز: يگد
 let autoLoad = false, pickFor = '';
 const lookup = t => findVideo(t, { k: keyOf(t), norm, key: prefs.ytKey, keyOf });
 async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
-  const t = cur(), no = ++loadNo, clip = prefs.mode === 'clip' && t?.hasFile && t.kind !== 'video';
+  const t = cur(), no = ++loadNo, clip = prefs.mode === 'clip' && t?.hasFile && t.kind !== 'video' && !(iOS && document.hidden);
   if (!t) return;
   autoLoad = auto; audio.pause(); video.pause(); tube.pause(); document.body.classList.remove('tube-shut');
   let url = '', vid = yt || '';
@@ -173,14 +173,24 @@ async function extend() {
 }
 // الآيفون يوگف يوتيوب بالخلفية: بالخلفية ننتقل للأغاني اللي تكمل، ولما ترجع نكمّل اللي وگفت
 const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
-let paused4bg = false;
-document.addEventListener('visibilitychange', () => { if (document.hidden) paused4bg = media === tube && !media.paused; else if (paused4bg) { paused4bg = false; setTimeout(() => { if (media === tube && media.paused) media.play(); }, 400); } });
-const toggle = () => { if (!cur()) return; sync.act(); if (!media.getAttribute('src')) return load(true); media.paused ? media.play().catch(fail) : media.pause(); };
+let leftPlaying = false, lastTube = 0, toldBg = false;
+document.addEventListener('visibilitychange', async () => {
+  // خبر الإيقاف من يوتيوب ممكن يوصل قبل الخروج بلحظة أو بعد الرجوع، فنعتمد على آخر وقت چانت شغالة
+  if (document.hidden) { leftPlaying = media === tube && !!tube.src && (!tube.paused || Date.now() - lastTube < 1500); return; }
+  if (!leftPlaying) return; leftPlaying = false;
+  const no = loadNo, was = tube.currentTime; let stopped = false;
+  for (let i = 0; i < 12 && no === loadNo && media === tube && !document.hidden; i++) {
+    await new Promise(r => setTimeout(r, 300));
+    if (tube.paused && !stopped) { stopped = true; tube.play(); }
+  }
+  if (iOS && !toldBg && no === loadNo && (stopped || tube.currentTime - was < 6)) { toldBg = true; toast('يوتيوب يوگف الأغنية لما تطلع من وتر', ['شلون تكمل؟', 'bg-help', cur()?.id || '']); }
+});
+const toggle = () => { lastTube = 0; if (!cur()) return; sync.act(); if (!media.getAttribute('src')) return load(true); media.paused ? media.play().catch(fail) : media.pause(); };
 
 for (const m of [audio, video, tube]) {
   m.addEventListener('ended', () => m === media && step(1, true));
   m.addEventListener('play', () => { misses = 0; paintState(); }); m.addEventListener('pause', paintState);
-  m.addEventListener('timeupdate', () => m === media && paintTime());
+  m.addEventListener('timeupdate', () => { if (m !== media) return; if (m === tube && !m.paused && !document.hidden) lastTube = Date.now(); paintTime(); });
   m.addEventListener('error', () => {
     if (m !== media || !m.getAttribute('src') || sync.following) return;
     if (m === tube) { if (tube.error !== -1) { forget(keyOf(cur()), tube.src, tube.error === 101 || tube.error === 150); return load(true, false, { auto: autoLoad }); } return load(true, false, { yt: '', auto: true }); }
@@ -798,6 +808,10 @@ const acts = {
   lyr: s => { sync.act(); media.currentTime = Math.max(0, +s - (cur().lyOff || 0)); if (media.paused) media.play().catch(fail); },
   'ly-off': async d => { const t = cur(); t.lyOff = Math.round(((t.lyOff || 0) + +d) * 10) / 10; paintTune(); if (tracks.has(t.id)) await save(t); },
   'ly-now': async () => { const t = cur(), l = lyFirst; if (l === null) return; t.lyOff = Math.round((l - media.currentTime) * 10) / 10; paintTune(); lyPaint?.(media.currentTime + t.lyOff, true); if (tracks.has(t.id)) await save(t); },
+  'go-off': () => { dlg.close(); closeSheet(); location.hash = 'downloads'; },
+  'bg-help': id => {
+    const t = T(id); modal(`<div class="ask"><h2>الأغنية بالخلفية على الآيفون</h2><p>أغاني يوتيوب توگف لما تطلع من وتر أو تقفل الشاشة. هذا قيد من يوتيوب، ووتر ما يگدر يشيله. اللي يكمل بالخلفية هو الأغاني المحمّلة وملفاتك.</p><div class="acts">${btn('go-off', 'down', 'أغانيي المحمّلة', '', 'pri')}${t ? btn('attach', 'file', 'أضف ملف هاي الأغنية', id) + `<a class="btn" href="https://open.spotify.com/search/${encodeURIComponent(`${t.artist} ${t.title}`)}" target="_blank" rel="noopener">كمّلها بـSpotify</a>` : ''}<button class="btn" data-act="close">إغلاق</button></div></div>`);
+  },
   nodl: id => {
     const t = T(id); modal(`<div class="ask"><h2>«${esc(t.title)}» ما مسموح تحميلها</h2><p>${t.source === 'audius' ? 'صاحب الأغنية ما فتح التحميل.' : 'هاي من أغاني الشركات، تسمعها كاملة أونلاين.'} إذا عندك ملفها، ضيفه وتشتغل بدون إنترنت وبالخلفية.</p><div class="acts">${btn('attach', 'file', 'أضف ملفها', id, 'pri')}${t.page && t.source === 'apple' ? `<a class="btn" href="${esc(t.page)}" target="_blank" rel="noopener">صفحتها بـApple</a>` : ''}${btn('live-of', 'down', 'حفلات الفنان المسموح تحميلها', id)}<button class="btn" data-act="close">إغلاق</button></div></div>`);
   },
@@ -879,8 +893,8 @@ document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterb
   $('#volume').value = media.volume = prefs.volume; paintMode(); sidebar(); paintState(); go();
   if ('serviceWorker' in navigator && !window.chrome?.webview) {
     // نسخة جديدة: نفتحها مباشرة إذا ماكو شي شغال، وإلا بالفتحة الجاية
-    const had = !!navigator.serviceWorker.controller, t0 = Date.now();
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && media.paused && !dlg.open && Date.now() - t0 < 60000) location.reload(); });
+    const had = !!navigator.serviceWorker.controller, t0 = Date.now(); let touched = false; addEventListener('pointerdown', () => { touched = true; }, { once: true, capture: true });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && media.paused && !touched && !dlg.open && Date.now() - t0 < 60000) location.reload(); });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => document.addEventListener('visibilitychange', () => document.hidden || r.update().catch(() => {}))).catch(e => console.warn('sw', e));
   }
 })();
