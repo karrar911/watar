@@ -165,7 +165,7 @@ export function createSync(c) {
   const act = () => { if (live()) { G.lead = true; G.n++; G.quiet = 0; media().playbackRate = 1; } };
   function publish(full, over = {}) {
     if (!live() || !G.lead || !c.cur()) return; const m = media(), q = c.queue, i = c.pos;
-    const s = { k: 'st', n: G.n, id: c.cur().id, playing: !m.paused, t: m.currentTime - S.lag / 1000, at: link.now(), ...over };
+    const s = { k: 'st', n: G.n, id: c.cur().id, yt: c.vid(), playing: !m.paused, t: m.currentTime - S.lag / 1000, at: link.now(), ...over };
     if (full) { const a = Math.max(0, i - 5), ids = q.slice(a, a + 80); s.q = ids; s.qp = i - a; s.tr = ids.map(id => c.T(id)).filter(t => t && (!c.tracks.has(t.id) || t.id === s.id)).map(wire); }
     G.ref = s; link.send(s);
   }
@@ -183,7 +183,7 @@ export function createSync(c) {
     if (!G.on) return; if (s.n < G.n || s.n === G.n && G.lead && cfg.role === 'a') return;
     if (G.lead) { G.lead = false; clearTimeout(G.timer); G.prep++; } G.n = s.n;
     if (s.q) { c.known(s.tr.map(t => ({ ...t, id: alias.get(t.id) || t.id, hasFile: false }))); s.q = s.q.map(x => alias.get(x) || x); } s.id = alias.get(s.id) || s.id;
-    const change = c.cur()?.id !== s.id || s.prep && G.ref?.prep !== s.prep; G.ref = { ...s, prep: s.prep || G.ref?.prep };
+    const change = c.cur()?.id !== s.id || s.prep && G.ref?.prep !== s.prep || s.yt !== undefined && s.yt !== c.vid() && !G.loading && !G.wantId && (G.ref?.yt !== s.yt); G.ref = { ...s, prep: s.prep || G.ref?.prep };
     if (s.q) { c.queue = s.q; c.pos = s.qp; } else if (change) return link.send({ k: 'need' });
     if (change || !media().getAttribute('src')) await loadRef(s.prep);
     follow(true);
@@ -193,8 +193,8 @@ export function createSync(c) {
     try { await loadRefNow(id, t, prep, my); } finally { if (G.loading === my) G.loading = null; }
   }
   async function loadRefNow(id, t, prep, my) {
-    if (!t.hasFile && !t.stream) { G.wantId = id; urgent = id; failed.delete(id); c.load(false, true); c.toast(peerHave.has(id) ? 'ملف الأغنية جاي ينتقل من الجهاز الثاني…' : 'هاي الأغنية ما موجودة على هذا الجهاز'); return pump(); }
-    G.wantId = ''; await c.load(false, true); const m = media(); await canPlay(m, 9000); if (G.loading !== my) return; hush(600);
+    if (!t.hasFile && !t.stream && !G.ref.yt) { G.wantId = id; urgent = id; failed.delete(id); c.load(false, true); c.toast(peerHave.has(id) ? 'ملف الأغنية جاي ينتقل من الجهاز الثاني…' : 'هاي الأغنية ما موجودة على هذا الجهاز'); return pump(); }
+    G.wantId = ''; await c.load(false, true, { yt: G.ref.yt }); const m = media(); await canPlay(m, 9000); if (G.loading !== my) return; hush(600);
     if (prep && G.ref?.id === id) link?.send({ k: 'rdy', n: prep });
   }
   function fileArrived(id) { if (live() && !G.lead && G.wantId === id) loadRef().then(() => follow(true)); }

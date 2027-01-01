@@ -3,6 +3,8 @@ import { readTags, isAudio, isVideo, duration } from './tags.js';
 import * as src from './sources.js';
 import { createSync } from './sync.js';
 import { showCode } from './link.js';
+import { Tube, findVideo, forget, remember, videoId } from './tube.js';
+import { getLyrics, lyricsHTML, painter, beat } from './lyrics.js';
 
 /* ================= أدوات ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -35,6 +37,7 @@ const I = {
   queue: '<path d="M4 6h16M4 11h16M4 16h9M17 14.500v5l3.500-2.500z"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
   file: '<path d="M7 3.500h7L18.500 8v12.500H7zM14 3.500V8h4.500"/>', spark: '<path d="M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z"/>',
   list: '<path d="M4 6h10M4 11h10M4 16h6M18 6v10.500"/><circle cx="15.800" cy="17" r="2.200"/>', moon: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5 7.500 7.500 0 1 0 19 14.500z"/>',
+  lyr: '<path d="M4 6h12M4 11h9M4 16h6"/><circle cx="15" cy="17.500" r="2.300"/><path d="M17.300 17.500V9.500l3 1.500"/>',
   back: '<path d="M9 5l7 7-7 7"/>', duo: '<rect x="3" y="5" width="12" height="9" rx="1.500"/><path d="M7 18h4"/><rect x="15.500" y="9.500" width="5.500" height="10" rx="1.300"/>', video: '<path d="M4 6.500h11v11H4zM15 10.500l5-3v9l-5-3"/>',
 };
 const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -43,12 +46,13 @@ const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const tracks = new Map();       // المكتبة المحفوظة
 const online = new Map();       // نتائج مؤقتة من الإنترنت
 let playlists = [];
-const prefs = { id: 'prefs', quality: 'best', autoplay: true, volume: 1, shuffle: false, repeat: 'off', videoSearch: false };
+const prefs = { id: 'prefs', quality: 'best', autoplay: true, volume: 1, shuffle: false, repeat: 'off', videoSearch: false, mode: 'lyrics', ytKey: '' };
 const T = id => tracks.get(id) || online.get(id);
 const known = list => { for (const t of list) if (!tracks.has(t.id)) online.set(t.id, t); return list; };
 const save = t => { tracks.set(t.id, t); return db.put('tracks', t); };
 const savePrefs = () => db.put('meta', { ...prefs });
-const playable = t => t && (t.hasFile || (t.stream && navigator.onLine));
+const playable = t => t && (t.hasFile || navigator.onLine);
+const tubeable = t => t && !t.hasFile && (t.preview || !t.stream);   // تنسمع كاملة من مشغّل يوتيوب
 const byNew = (a, b) => (b.addedAt || 0) - (a.addedAt || 0) || (a.ord || 0) - (b.ord || 0);
 const lib = () => [...tracks.values()].sort(byNew);
 const liked = () => [...tracks.values()].filter(t => t.liked).sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0) || (a.ord || 0) - (b.ord || 0));
@@ -81,7 +85,7 @@ function toast(msg, act) {
 const fail = e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'مساحة الجهاز ما تكفي. احذف ملفات محمّلة وجرب مرة ثانية.' : navigator.onLine ? e?.message || 'صار خطأ، جرب مرة ثانية' : 'ماكو إنترنت هسه. أغانيك المحمّلة تشتغل عادي.'); };
 
 /* ================= المشغّل ================= */
-const audio = $('#audio'), video = $('#video');
+const audio = $('#audio'), video = $('#video'), tube = new Tube($('#tubebox'));
 let media = audio, queue = [], pos = -1, curUrl = '', loadNo = 0, sleepT = null, misses = 0;
 const cur = () => T(queue[pos]);
 
@@ -98,27 +102,41 @@ function needFile(id) {
   if (t?.stream || t?.source === 'audius' || t?.source === 'archive') return toast('هاي الأغنية مو محمّلة، وتحتاج إنترنت حتى تشتغل.');
   toast(`«${t?.title}» بعدها بدون ملف`, ['أضف ملفها', 'attach', id]);
 }
-async function load(autoplay, quiet) {
-  const t = cur(), no = ++loadNo;
+const lookup = t => findVideo(t, { k: keyOf(t), norm, key: prefs.ytKey });
+async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
+  const t = cur(), no = ++loadNo, clip = prefs.mode === 'clip' && t?.hasFile && t.kind !== 'video';
   if (!t) return;
-  let url = t.stream;
-  if (t.hasFile) {
+  audio.pause(); video.pause(); tube.pause(); document.body.classList.remove('tube-shut');
+  let url = '', vid = yt || '';
+  if (yt === undefined && navigator.onLine && (tubeable(t) || clip)) {
+    paintPlayer(); markRows(); document.body.classList.add('finding');
+    vid = await lookup(t).catch(() => ''); if (no !== loadNo) return;
+    if (clip && !vid && !quiet) toast('ما لگيت فيديو كليب لهاي الأغنية، فشغّلت ملفها', ['ضيف رابطه', 'yt', t.id]);
+  }
+  document.body.classList.remove('finding');
+  if (vid) t.yt = vid;
+  else if (t.hasFile) {
     const f = await db.get('files', t.id);
     if (no !== loadNo) return;
     if (f) url = URL.createObjectURL(f.blob); else { t.hasFile = false; save(t); }
   }
-  if (!url) { paintPlayer(); return quiet ? undefined : needFile(t.id); }
-  audio.pause(); video.pause();
+  if (!vid) url ||= navigator.onLine ? t.stream : '';
+  if (!url && !vid) {
+    paintPlayer(); markRows(); if (quiet) return;
+    if (auto && ++misses < 6 && pos + 1 < queue.length) return step(1, true);
+    return navigator.onLine ? toast(`ما لگيت «${t.title}» كاملة`, ['ضيف رابطها', 'yt', t.id]) : needFile(t.id);
+  }
   if (curUrl.startsWith('blob:')) URL.revokeObjectURL(curUrl);
-  const next = t.kind === 'video' ? video : audio;
+  const next = vid ? tube : t.kind === 'video' ? video : audio;
   if (next !== media) { media.removeAttribute('src'); media.load(); media = next; }
-  document.body.classList.toggle('is-video', t.kind === 'video');
-  document.body.classList.toggle('is-preview', !!t.preview && !t.hasFile);
-  if (t.preview && !t.hasFile && !load.told) { load.told = true; toast('هذا مقطع 30 ثانية', ['اسمعها كاملة بيوتيوب', 'yt', t.id]); }
-  curUrl = url; media.src = url; media.volume = prefs.volume;
-  paintPlayer(); markRows();
+  const part = !vid && !!t.preview && !t.hasFile;
+  for (const [c, on] of [['is-video', next === video], ['is-tube', next === tube], ['is-preview', part]]) document.body.classList.toggle(c, on);
+  if (part && !quiet) toast('ما لگيت الأغنية كاملة، هذا مقطع 30 ثانية', ['ضيف رابطها', 'yt', t.id]);
+  curUrl = vid || url; media.src = curUrl; media.volume = prefs.volume; if (at) media.currentTime = at;
+  paintPlayer(); markRows(); placeTube(); wantLyrics();
   if (autoplay && sync.live()) sync.begin().catch(fail);
   else if (autoplay) media.play().catch(e => { if (e.name === 'NotAllowedError') toast('اضغط تشغيل حتى تبدأ'); });
+  const after = T(queue[pos + 1]); if (tubeable(after) && navigator.onLine) setTimeout(() => no === loadNo && lookup(after).catch(() => {}), 3000);
   if (tracks.has(t.id)) { t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); save(t).catch(fail); }
   db.put('meta', { id: 'last', queue: queue.filter(x => tracks.has(x)).slice(0, 500), cur: t.id }).catch(() => {});
   if ('mediaSession' in navigator) {
@@ -136,7 +154,7 @@ async function step(d, auto = false) {
     else if (prefs.autoplay && await extend()) { /* كمّلنا بأغاني مشابهة */ }
     else { if (!auto) toast('هاي آخر أغنية بالقائمة'); return; }
   }
-  pos = Math.max(0, pos + d); await load(true);
+  pos = Math.max(0, pos + d); await load(true, false, { auto });
 }
 async function extend() {
   const t = cur(); if (!t) return false;
@@ -147,18 +165,21 @@ async function extend() {
   }
   queue.push(...more.map(x => x.id)); return more.length > 0;
 }
-const toggle = () => { if (!cur()) return; sync.act(); media.paused ? media.play().catch(fail) : media.pause(); };
+const toggle = () => { if (!cur()) return; sync.act(); if (!media.getAttribute('src')) return load(true); media.paused ? media.play().catch(fail) : media.pause(); };
 
-for (const m of [audio, video]) {
+for (const m of [audio, video, tube]) {
   m.addEventListener('ended', () => m === media && step(1, true));
   m.addEventListener('play', () => { misses = 0; paintState(); }); m.addEventListener('pause', paintState);
   m.addEventListener('timeupdate', () => m === media && paintTime());
   m.addEventListener('error', () => {
     if (m !== media || !m.getAttribute('src') || sync.following) return;
+    if (m === tube) { if (tube.error !== -1) { forget(keyOf(cur()), tube.src); return load(true, false, { auto: true }); } return load(true, false, { yt: '', auto: true }); }
     toast(`ما گدرت أشغّل «${cur()?.title}»`);
     if (++misses < 4 && pos + 1 < queue.length) step(1, true);
   });
 }
+tube.addEventListener('play', () => document.body.classList.remove('tube-shut'));
+tube.addEventListener('needtap', () => { paintState(); toast('اضغط على الفيديو حتى تبدأ الأغنية'); });
 if ('mediaSession' in navigator) {
   const h = { play: toggle, pause: toggle, nexttrack: () => step(1), previoustrack: () => step(-1), seekto: e => { sync.act(); media.currentTime = e.seekTime; } };
   for (const k in h) try { navigator.mediaSession.setActionHandler(k, h[k]); } catch { /* غير مدعوم */ }
@@ -190,7 +211,8 @@ function paintTime() {
   for (const e of document.querySelectorAll('.t-cur')) e.textContent = mmss(c);
   for (const e of document.querySelectorAll('.t-end')) e.textContent = mmss(d);
   if (!seeking) for (const e of document.querySelectorAll('.seek input')) { e.value = d ? c / d * 1000 : 0; e.setAttribute('aria-valuetext', `${mmss(c)} من ${mmss(d)}`); }
-  if (media.paused) drawStrings();
+  if (media.paused || calm.matches) drawStrings();
+  wantLyrics(); if (media.paused) lyPaint?.(c + (cur()?.lyOff || 0), true);
 }
 // شريط الوقت هو وتر: يهتز وين واصلة الأغنية
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -211,6 +233,41 @@ function drawStrings(now = 0) {
   if (on && now && !calm.matches) requestAnimationFrame(drawStrings);
 }
 
+/* ================= الفيديو والكلمات ================= */
+const MODES = { clip: 'فيديو كليب', lyrics: 'صوت وكلمات', audio: 'صوت فقط' };
+function paintMode() {
+  for (const m in MODES) document.body.classList.toggle('m-' + m, prefs.mode === m);
+  $('.modes').innerHTML = Object.entries(MODES).map(([k, n]) => `<button class="chip${prefs.mode === k ? ' on' : ''}" data-act="mode" data-id="${k}" aria-pressed="${prefs.mode === k}">${n}</button>`).join('');
+  placeTube(); wantLyrics();
+}
+// مشغّل يوتيوب يبقى بمكان واحد بالصفحة (نقله يعيد تحميله)، فنحطه فوق مكانه بالشاشة الكبيرة
+function placeTube() {
+  const el = $('#tube'), sh = $('#sheet'); if (!document.body.classList.contains('sheet')) { el.style.cssText = ''; return; }
+  const r = $('#slot').getBoundingClientRect(), b = sh.getBoundingClientRect(); if (r.width) el.style.cssText = `left:${r.left - b.left}px;top:${r.top - b.top}px;width:${r.width}px;height:${r.height}px;right:auto;bottom:auto`;
+}
+new ResizeObserver(placeTube).observe($('#slot')); new ResizeObserver(placeTube).observe($('#sheet')); $('#sheet').addEventListener('scroll', placeTube);
+let lyKey = '', lyFirst = null, lyPaint = null, lyRun = false;
+const lyOpen = () => prefs.mode === 'lyrics' && document.body.classList.contains('sheet');
+async function wantLyrics() {
+  const t = cur(); if (!t || !lyOpen()) return;
+  const k = keyOf(t), box = $('#lyrics'); if (k === lyKey) return lyLoop();
+  if (!media.paused && !isFinite(media.duration)) return;
+  lyKey = k; lyPaint = null; box.innerHTML = '<p class="wait">جاي أجيب الكلمات…</p>'; $('.tune').hidden = true;
+  let d, bad; try { d = await getLyrics(t, { k, norm, lead, dur: isFinite(media.duration) ? media.duration : t.preview ? 0 : t.duration || 0 }); } catch { bad = true; }
+  if (lyKey !== k) return;
+  if (!d) { box.innerHTML = `<p class="wait">${bad ? 'الكلمات ما وصلت. تأكد من الإنترنت.' : 'ماكو كلمات لهاي الأغنية بعد.'}</p>`; if (bad) setTimeout(() => { if (lyKey === k) lyKey = ''; }, 5000); return; }
+  box.innerHTML = `<div class="lines">${lyricsHTML(d)}</div>`; box.scrollTop = 0; $('.tune').hidden = !d.synced; paintTune();
+  if (d.synced) { lyFirst = d.lines.find(l => l.x)?.t ?? null; lyPaint = painter(box, d); lyPaint(media.currentTime + (t.lyOff || 0), true); lyLoop(); }
+}
+function lyLoop() {
+  if (lyRun) return; lyRun = true;
+  const f = () => {
+    if (!lyPaint || !lyOpen() || media.paused) { lyRun = false; return; }
+    lyPaint(media.currentTime + (cur()?.lyOff || 0), calm.matches); if (!calm.matches) $('#lyrics').style.setProperty('--beat', beat(media, curUrl).toFixed(3)); requestAnimationFrame(f);
+  }; requestAnimationFrame(f);
+}
+const paintTune = () => { const o = cur()?.lyOff || 0; $('#tune').textContent = o ? `${o > 0 ? '+' : ''}${o.toFixed(1)}` : '0'; };
+
 /* ================= مشابه ================= */
 function similarLocal(t) {
   const g = src.knownGenre(t.genre) || norm(t.genre), a = lead(t.artist), tg = new Set((t.tags || []).map(norm));
@@ -230,7 +287,7 @@ function similarLocal(t) {
 const SILENT = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
 const shows = /^(library|liked|downloads|need|pl\/)/; let freshT, pairCode = '';
 const sync = createSync({
-  tracks, medias: [audio, video], media: () => media, cur, T, known, keyOf, norm, load, toast, fail,
+  tracks, medias: [audio, video, tube], vid: () => media === tube ? tube.src : '', media: () => media, cur, T, known, keyOf, norm, load, toast, fail,
   get playlists() { return playlists; }, set playlists(v) { playlists = v; }, get queue() { return queue; }, set queue(v) { queue = v; }, get pos() { return pos; }, set pos(v) { pos = v; },
   refresh() { clearTimeout(freshT); freshT = setTimeout(() => { sidebar(); if (shows.test(route) || route === 'home') go(true); else markRows(); paintPlayer(); }, 250); },
   renamed(map) { queue = queue.map(x => map.get(x) || x); }, gotFile(id) { urls.delete(id); keepStorage(); markRows(); softRefresh(); paintLink(); },
@@ -395,13 +452,13 @@ function rowHTML(t, i, ctx) {
     : t.hasFile ? `<span class="ok" title="محفوظة بالجهاز">${ic('check')}</span>`
     : t.download ? `<button class="ib" data-act="download" data-id="${esc(t.id)}" aria-label="تحميل ${esc(t.title)}" title="تحميل${t.format ? ' · ' + esc(t.format) : ''}">${ic('down')}</button>`
     : miss ? `<button class="ib need" data-act="attach" data-id="${esc(t.id)}" aria-label="أضف ملف ${esc(t.title)}" title="أضف ملفها من جهازك">${ic('file')}</button>` : '<span class="ok"></span>';
-  return `<li class="row${miss ? ' miss' : ''}" data-row="${esc(t.id)}">
+  return `<li class="row${miss && !navigator.onLine ? ' miss' : ''}" data-row="${esc(t.id)}">
     <button class="hit" data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}"><span class="no">${i + 1}</span>${art(t)}
       <span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist || 'فنان غير معروف')}</small></span></button>
     <span class="al" dir="auto">${esc(t.album || t.genre || '')}</span>
-    ${t.preview && !t.hasFile ? '<span class="tag">30 ثانية</span>' : t.kind === 'video' ? `<span class="tag">فيديو</span>` : t.format && (t.hasFile || t.download) ? `<span class="tag">${esc(t.format)}</span>` : '<span class="tag none"></span>'}
+    ${t.kind === 'video' ? `<span class="tag">فيديو</span>` : t.format && (t.hasFile || t.download) ? `<span class="tag">${esc(t.format)}</span>` : '<span class="tag none"></span>'}
     <button class="ib like${t.liked ? ' on' : ''}" data-act="like" data-id="${esc(t.id)}" aria-pressed="${!!t.liked}" aria-label="لايك">${ic('heart')}</button>
-    ${state}<span class="du">${t.duration ? mmss(t.duration) : ''}</span>
+    ${state}<span class="du">${t.duration && !(t.preview && !t.hasFile) ? mmss(t.duration) : ''}</span>
     <button class="ib" data-act="menu" data-id="${esc(t.id)}" data-ctx="${esc(ctx || '')}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></li>`;
 }
 let listNo = 0; const lists = new Map();
@@ -463,7 +520,7 @@ async function loadShelves(mine, onShelf) {
   shelfCache = { key: shelfKey(mine), at: Date.now(), list };
   try { localStorage.setItem('watar-shelves', JSON.stringify(shelfCache)); } catch {}
 }
-const cardHTML = (t, i, rank) => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span>${t.preview && !t.hasFile ? '<span class="pv">30 ثانية</span>' : ''}<b dir="auto">${rank ? `<bdi class="rk">${i + 1}.</bdi> ` : ''}${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
+const cardHTML = (t, i, rank) => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span><b dir="auto">${rank ? `<bdi class="rk">${i + 1}.</bdi> ` : ''}${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
 function shelfHTML(s) {
   const ranked = s.chart || s.top, items = ranked ? preferMine(s.items) : s.items, key = 'L' + ++listNo; known(items); lists.set(key, { ids: items.map(t => t.id), shown: 0 });
   return `<h2>${esc(s.name)}${ranked ? ` <a class="all" href="#${s.top ? 'top/' + s.top : 'chart/' + s.chart}">${s.top ? 'شوف الـ100' : 'أول 50'}</a>` : ''}</h2><div class="shelf" data-list="${key}">${items.map((t, i) => cardHTML(T(t.id), i, ranked)).join('')}</div>`;
@@ -531,8 +588,8 @@ const pages = {
       ${a.length ? listHTML(a) : empty('ماكو أغاني بعد', 'أضف ملفات من جهازك أو دور على أغنية وحمّلها.', btn('add-files', 'plus', 'أضف ملفات', '', 'pri'))}`);
   },
   liked() {
-    const a = liked(), n = a.filter(t => t.hasFile || t.stream).length;
-    setView(head('الأغاني اللي عجبتني', `${songs(a.length)}، منها ${n} جاهزة للتشغيل`, a.length, btn('add-files', 'plus', 'أضف ملفاتها') + (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : ''), `<span class="art sq hrt">${ic('heart')}</span>`) +
+    const a = liked(), n = a.filter(t => t.hasFile).length;
+    setView(head('الأغاني اللي عجبتني', `${songs(a.length)}، منها ${n} محفوظة بالجهاز`, a.length, btn('add-files', 'plus', 'أضف ملفاتها') + (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : ''), `<span class="art sq hrt">${ic('heart')}</span>`) +
       (a.length ? listHTML(a) : empty('ما عجبتك أغنية بعد؟', 'اضغط القلب يم أي أغنية وتلگاها هنا.')));
   },
   downloads() {
@@ -576,10 +633,11 @@ const pages = {
     const e = await navigator.storage?.estimate?.().catch(() => null) || {};
     setView(`<h1>الإعدادات</h1><section class="set"><h2>الحاسوب والتلفون سوا</h2><p>${sync.state === 'ready' ? 'الجهازين مربوطين هسه.' : 'مكتبة وحدة على الجهازين، ونفس الأغنية بنفس اللحظة.'}</p><div class="acts"><a class="btn pri" href="#link">${ic('duo')} ربط جهازين</a></div></section><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${prefs.quality === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${prefs.quality === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
       <section class="set"><h2>لما تخلص القائمة</h2><div class="chips"><button class="chip${prefs.autoplay ? ' on' : ''}" data-act="autoplay">كمّل بأغاني من نفس النوع</button></div></section>
+      <section class="set"><h2>الأغاني الكاملة</h2><p>وتر يدور على الفيديو الرسمي ويشغّله من مشغّل يوتيوب. إذا ما لگاه، تگدر تلصق رابطه. وإذا عندك مفتاح YouTube Data API مجاني، حطه هنا ويلگي أغاني أكثر وحده. المفتاح يبقى على هذا الجهاز.</p><form class="join" id="ytkey"><input name="key" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(prefs.ytKey)}" placeholder="مفتاح API (اختياري)" aria-label="مفتاح YouTube API"><button class="btn">احفظ</button></form></section>
       <section class="set"><h2>مكتبتك</h2><p>انقل لايكاتك وبلاي ليستاتك بين أجهزتك بملف واحد. يقرأ أيضاً ملفات البيانات اللي تطلبها من حسابك بسبوتيفاي (JSON) وملفات CSV.</p><div class="acts">${btn('import', 'file', 'استورد مكتبة')}${btn('export', 'down', 'نسخة احتياطية')}</div></section>
       <section class="set"><h2>المساحة</h2><p>مستخدم ${mb(e.usage || 0)}${e.quota ? ` من ${mb(e.quota)} متاحة للبرنامج` : ''}.</p></section>
       <section class="set"><h2>تثبيت البرنامج</h2><p>بالحاسبة وأندرويد: قائمة المتصفح، وبعدها «تثبيت». بالآيفون: زر المشاركة بسفاري، وبعدها «إضافة إلى الشاشة الرئيسية».</p></section>
-      <section class="set"><h2>منين تجي الأغاني؟</h2><p>من Audius وInternet Archive. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
+      <section class="set"><h2>منين تجي الأغاني؟</h2><p>الكاملة من مشغّل يوتيوب الرسمي وAudius وInternet Archive، والكلمات من LRCLIB. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
   },
 };
 let sCtl;
@@ -629,7 +687,7 @@ function menu(id, ctx) {
   modal(`<div class="mhead">${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></span></div><div class="menu">
     ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}
     ${!t.hasFile && t.download ? mi('download', 'down', 'تحميل', id) : ''}${!t.hasFile ? mi('attach', 'file', 'أضف ملفها من جهازي', id) + (t.stream ? '' : mi('find', 'search', 'دور عليها بالمصادر المفتوحة', id)) : ''}
-    ${!t.hasFile && (t.preview || !t.stream) ? mi('yt', 'video', 'اسمعها كاملة بيوتيوب', id) : ''}${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
+    ${!t.hasFile && (t.preview || !t.stream) ? mi('yt', 'video', 'غيّر فيديو الأغنية', id) : ''}${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
     ${ctx?.startsWith('pl:') ? mi('from-pl', 'close', 'شيلها من هاي القائمة', id, `data-pl="${esc(ctx.slice(3))}"`) : ''}
     ${t.hasFile && t.source !== 'local' ? mi('drop-file', 'close', 'احذف الملف وخلي الاسم', id) : ''}${inLib ? mi('remove', 'close', 'احذفها من المكتبة', id) : ''}</div>`);
 }
@@ -654,8 +712,8 @@ async function like(id) {
   t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0; await save(t);
   markRows(); if (cur()?.id === id) paintPlayer(); if (route === 'liked') go(true);
 }
-const openSheet = () => { document.body.classList.add('sheet'); $('#sheet').inert = false; paintTime(); drawStrings(); };
-const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').inert = true; };
+const openSheet = () => { document.body.classList.add('sheet'); $('#sheet').inert = false; placeTube(); paintTime(); drawStrings(); };
+const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').inert = true; placeTube(); };
 
 const acts = {
   play: (id, el) => { if (id === cur()?.id) return toggle(); return playList(lists.get(el.closest('[data-list]')?.dataset.list)?.ids || [id], id); },
@@ -665,7 +723,24 @@ const acts = {
   'link-files': () => sync.setFiles(!sync.S.files), lag: d => sync.setLag(sync.S.lag + +d),
   tg: () => { if (!sync.linked) { location.hash = 'link'; return toast('اربط الجهاز الثاني أول'); } if (sync.state !== 'ready') return toast('الجهاز الثاني مو متصل هسه. افتح وتر عليه.'); unlockSound(); const on = !sync.on; sync.setOn(on); toast(on ? 'الجهازين يسمعون سوا' : 'وقف السماع سوا'); },
   unlock: () => { dlg.close(); media.play().catch(() => {}); sync.resume(); },
-  yt: id => { const t = T(id) || cur(); if (!t) return; if (dlg.open) dlg.close(); if (!media.paused) { sync.act(); media.pause(); } window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent(`${t.artist} ${t.title}`), '_blank', 'noopener'); },
+  yt: id => {
+    const t = T(id) || cur(); if (!t) return;
+    modal(`<form class="ask"><h2>فيديو الأغنية</h2><p>افتح يوتيوب، انسخ رابط «${esc(t.title)}» والصقه هنا. تشتغل كاملة داخل وتر، وينحفظ الرابط.</p><div class="acts"><a class="btn" href="https://www.youtube.com/results?search_query=${encodeURIComponent(`${t.artist} ${t.title}`)}" target="_blank" rel="noopener">${ic('search')} دور بيوتيوب</a></div><label>رابط الفيديو<input name="v" dir="ltr" autocomplete="off" placeholder="https://youtu.be/…" required></label><div class="acts"><button class="btn pri">شغّلها</button><button type="button" class="btn" data-act="close">إلغاء</button></div></form>`);
+    const f = $('form', dlg); f.onsubmit = async e => {
+      e.preventDefault(); const v = videoId(f.v.value); if (!v) return toast('هذا مو رابط فيديو من يوتيوب');
+      dlg.close(); remember(keyOf(t), v); t.yt = v; if (tracks.has(t.id)) await save(t); sync.act();
+      if (cur()?.id !== t.id) { queue.splice(pos + 1, 0, t.id); pos++; } return load(true, false, { yt: v });
+    };
+  },
+  mode: async id => {
+    prefs.mode = id; savePrefs(); paintMode(); const t = cur();
+    if (t?.hasFile && t.kind !== 'video' && (id === 'clip') !== (media === tube)) { const on = !media.paused, at = media.currentTime; sync.act(); await load(on, false, { at }); }
+  },
+  lyr: s => { sync.act(); media.currentTime = Math.max(0, +s - (cur().lyOff || 0)); if (media.paused) media.play().catch(fail); },
+  'ly-off': async d => { const t = cur(); t.lyOff = Math.round(((t.lyOff || 0) + +d) * 10) / 10; paintTune(); if (tracks.has(t.id)) await save(t); },
+  'ly-now': async () => { const t = cur(), l = lyFirst; if (l === null) return; t.lyOff = Math.round((l - media.currentTime) * 10) / 10; paintTune(); lyPaint?.(media.currentTime + t.lyOff, true); if (tracks.has(t.id)) await save(t); },
+  'open-lyr': () => { if (!cur()) return; prefs.mode = 'lyrics'; savePrefs(); openSheet(); paintMode(); },
+  'tube-close': () => { sync.act(); media.pause(); document.body.classList.add('tube-shut'); },
   'retry-sug': () => { $('#sug').innerHTML = '<p class="wait">جاي أجيب أغاني…</p>'; return fillShelves(); },
   toggle, next: () => step(1), prev: () => step(-1), like, 'like-cur': () => cur() && like(cur().id), download: id => { dlg.close(); return download(id); },
   shuffle: () => { prefs.shuffle = !prefs.shuffle; if (prefs.shuffle && queue.length) { const c = queue[pos]; queue = [c, ...shuffled(queue.filter(x => x !== c))]; pos = 0; } paintState(); savePrefs(); toast(prefs.shuffle ? 'التشغيل العشوائي شغال' : 'رجع الترتيب العادي'); },
@@ -699,7 +774,7 @@ const acts = {
   jump: i => { dlg.close(); sync.act(); pos = +i; return load(true); },
   sleep: () => modal(`<h2>مؤقت النوم</h2><div class="menu">${[15, 30, 45, 60, 90].map(m => mi('sleep-in', 'moon', `بعد ${m} دقيقة`, String(m))).join('')}${sleepT ? mi('sleep-in', 'close', 'إلغاء المؤقت', '0') : ''}</div>`),
   'sleep-in': m => { dlg.close(); clearTimeout(sleepT); sleepT = +m ? setTimeout(() => { sync.act(); media.pause(); sleepT = null; }, m * 60000) : null; toast(+m ? `يطفي بعد ${m} دقيقة` : 'انلغى المؤقت'); },
-  full: () => (video.requestFullscreen || video.webkitEnterFullscreen)?.call(video),
+  full: () => { if (media === tube) { const b = $('#tubebox'); return b.requestFullscreen ? b.requestFullscreen() : toast('استخدم زر ملء الشاشة داخل الفيديو'); } return (video.requestFullscreen || video.webkitEnterFullscreen)?.call(video); },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b) return; e.preventDefault(); Promise.resolve(acts[b.dataset.act]?.(b.dataset.id, b)).catch(fail); });
 document.addEventListener('submit', e => { if (e.target.matches('.sbox')) { e.preventDefault(); $('#q').blur(); runSearch(); } });
@@ -709,6 +784,7 @@ document.addEventListener('input', e => {
   if (e.target.matches('.seek input')) { seeking = true; if (media.paused) drawStrings(); }
   if (e.target.id === 'volume') { prefs.volume = media.volume = +e.target.value; savePrefs(); }
 });
+document.addEventListener('submit', async e => { if (e.target.id !== 'ytkey') return; e.preventDefault(); prefs.ytKey = e.target.key.value.trim(); await savePrefs(); toast(prefs.ytKey ? 'انحفظ المفتاح على هذا الجهاز' : 'انشال المفتاح'); });
 document.addEventListener('submit', async e => { if (e.target.id !== 'join') return; e.preventDefault(); const f = e.target, v = f.code.value; f.code.blur(); try { await sync.pair('b', v); pairCode = ''; paintLink(); } catch (x) { fail(x); } });
 document.addEventListener('change', e => {
   if (e.target.matches('.seek input')) { seeking = false; sync.act(); if (len()) media.currentTime = e.target.value / 1000 * len(); }
@@ -732,9 +808,9 @@ document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterb
     const [t, p, m] = await Promise.all([db.all('tracks'), db.all('playlists'), db.all('meta')]);
     t.forEach(x => tracks.set(x.id, x)); playlists = p.sort((a, b) => b.createdAt - a.createdAt);
     Object.assign(prefs, m.find(x => x.id === 'prefs')); sync.init(t, playlists, m); const last = m.find(x => x.id === 'last');
-    if (last && tracks.get(last.cur)) { queue = last.queue; pos = queue.indexOf(last.cur); paintPlayer(); if (tracks.get(last.cur).hasFile) { const f = await db.get('files', last.cur); if (f) { media = tracks.get(last.cur).kind === 'video' ? video : audio; curUrl = URL.createObjectURL(f.blob); media.src = curUrl; } } else if (cur().stream && navigator.onLine) media.src = curUrl = cur().stream; }
+    if (last && tracks.get(last.cur)) { queue = last.queue; pos = queue.indexOf(last.cur); paintPlayer(); if (tracks.get(last.cur).hasFile) { const f = await db.get('files', last.cur); if (f) { media = tracks.get(last.cur).kind === 'video' ? video : audio; curUrl = URL.createObjectURL(f.blob); media.src = curUrl; } } else if (cur().stream && !tubeable(cur()) && navigator.onLine) media.src = curUrl = cur().stream; }
   } catch (e) { fail(new Error('المتصفح مانع حفظ البيانات. إذا جاي تستخدم وضع التخفي، افتح البرنامج بنافذة عادية.')); }
-  $('#volume').value = media.volume = prefs.volume; sidebar(); paintState(); go();
+  $('#volume').value = media.volume = prefs.volume; paintMode(); sidebar(); paintState(); go();
   if ('serviceWorker' in navigator && !window.chrome?.webview) {
     // نسخة جديدة: نفتحها مباشرة إذا ماكو شي شغال، وإلا بالفتحة الجاية
     const had = !!navigator.serviceWorker.controller, t0 = Date.now();

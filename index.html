@@ -42,18 +42,22 @@
     <button class="ib w" data-act="repeat" data-ic="repeat" aria-label="تكرار"></button>
   </div>
   <div class="seekw" dir="ltr"><span class="t-cur">0:00</span><span class="seek"><canvas></canvas><input type="range" min="0" max="1000" value="0" aria-label="مكان الأغنية"></span><span class="t-end">0:00</span></div>
-  <div class="extra"><button class="btn full-yt" data-act="yt" title="اسمعها كاملة بيوتيوب">كاملة</button><button class="ib" data-act="tg" data-ic="duo" aria-label="نسمع سوا على الجهازين" title="نسمع سوا على الجهازين"></button><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع" title="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><label class="volw" data-ic="vol" dir="ltr"><input id="volume" type="range" min="0" max="1" step="0.01" aria-label="الصوت"></label></div>
+  <div class="extra"><button class="btn full-yt" data-act="yt">كاملة</button><button class="ib" data-act="open-lyr" data-ic="lyr" aria-label="الكلمات" title="الكلمات"></button><button class="ib" data-act="tg" data-ic="duo" aria-label="نسمع سوا على الجهازين" title="نسمع سوا على الجهازين"></button><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع" title="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><label class="volw" data-ic="vol" dir="ltr"><input id="volume" type="range" min="0" max="1" step="0.01" aria-label="الصوت"></label></div>
 </footer>
 
 <section id="sheet" aria-label="تشغيل الآن" inert>
   <button class="ib shut" data-act="sheet-close" data-ic="close" aria-label="إغلاق"></button>
-  <div class="stage"><div id="sheet-art"></div><video id="video" playsinline></video></div>
+  <div class="modes chips" role="group" aria-label="طريقة العرض"></div>
+  <div class="stage"><div id="sheet-art"></div><div id="slot"></div><video id="video" playsinline></video></div>
+  <div id="lyrics" aria-label="الكلمات"></div>
+  <div class="tune" hidden><span>توقيت الكلمات</span><button class="chip" data-act="ly-off" data-id="-0.5" aria-label="أخّر الكلمات">أخّرها</button><b id="tune" dir="ltr">0</b><button class="chip" data-act="ly-off" data-id="0.5" aria-label="قدّم الكلمات">قدّمها</button><button class="chip" data-act="ly-now" title="اضغطه لحظة ما يبدي أول سطر">بدا الغناء هسه</button></div>
   <div class="sh-info"><div class="now-meta"></div><button class="ib like" data-act="like-cur" data-ic="heart" aria-label="لايك"></button><button class="ib" data-act="menu-cur" data-ic="more" aria-label="خيارات"></button></div>
   <div class="seekw" dir="ltr"><span class="t-cur">0:00</span><span class="seek"><canvas></canvas><input type="range" min="0" max="1000" value="0" aria-label="مكان الأغنية"></span><span class="t-end">0:00</span></div>
   <div class="ctl"><button class="ib" data-act="shuffle" data-ic="shuffle" aria-label="عشوائي"></button><button class="ib" data-act="prev" data-ic="prev" aria-label="السابقة"></button><button class="playb" data-act="toggle"></button><button class="ib" data-act="next" data-ic="next" aria-label="التالية"></button><button class="ib" data-act="repeat" data-ic="repeat" aria-label="تكرار"></button></div>
-  <div class="ctl low"><button class="btn full-yt" data-act="yt" title="اسمعها كاملة بيوتيوب">كاملة</button><button class="ib" data-act="tg" data-ic="duo" aria-label="نسمع سوا على الجهازين"></button><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><button class="ib onlyvid" data-act="full" data-ic="video" aria-label="ملء الشاشة"></button></div>
+  <div class="ctl low"><button class="btn full-yt" data-act="yt">كاملة</button><button class="ib" data-act="tg" data-ic="duo" aria-label="نسمع سوا على الجهازين"></button><button class="ib" data-act="similar-cur" data-ic="spark" aria-label="أغاني من نفس النوع"></button><button class="ib" data-act="queue" data-ic="queue" aria-label="قائمة التشغيل"></button><button class="ib" data-act="sleep" data-ic="moon" aria-label="مؤقت النوم"></button><button class="ib onlyvid" data-act="full" data-ic="video" aria-label="ملء الشاشة"></button></div>
 </section>
 
+<div id="tube"><div class="tbar"><button class="ib" data-act="sheet" data-ic="video" aria-label="كبّر الفيديو"></button><button class="ib" data-act="tube-close" data-ic="close" aria-label="وقف وسد الفيديو"></button></div><div id="tubebox"></div></div>
 <audio id="audio" preload="auto"></audio>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
