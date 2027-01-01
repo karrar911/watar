@@ -416,32 +416,53 @@ function tidy(g) {
 async function addFiles(files, target) {
   const list = [...files].filter(f => isAudio(f) || isVideo(f));
   if (!list.length) return toast('اختار ملفات صوت أو فيديو (MP3, FLAC, M4A, WAV, MP4)');
-  const wanted = new Map(), byTitle = new Map(), have = new Set();
+  const wanted = new Map(), byTitle = new Map(), have = new Map(), put = (m, k, v) => m.has(k) ? m.get(k).push(v) : m.set(k, [v]);
+  const exact = t => String(t.title || '').replace(NOISE, '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + '|' + lead(t.artist), near = (x, y, d = 2.5) => x > 0 && y > 0 && Math.abs(x - y) <= d;
   for (const t of tracks.values()) {
-    if (t.hasFile) { if (['audius', 'jamendo', 'archive'].includes(t.source)) wanted.set(loose(t), t); else have.add(loose(t)); }
-    else if (!t.stream || t.preview) { wanted.set(loose(t), t); const n = norm(t.title); byTitle.set(n, byTitle.has(n) ? null : t); }
+    const k = loose(t);
+    if (t.hasFile && !['audius', 'jamendo', 'archive'].includes(t.source)) put(have, k, t);
+    else if (t.hasFile || !t.stream || t.preview) { put(wanted, k, t); if (!t.hasFile) { const n = norm(t.title); byTitle.set(n, byTitle.has(n) ? null : t); } }
   }
-  let added = 0, matched = 0, same = 0;
+  let added = 0, matched = 0, same = 0, done = 0;
   // القائمة الكبيرة تساعدنا نعرف الأغنية وغلافها واسمها الصحيح
   const cat = new Map(), catT = new Map(); if (!target) for (const t of await src.famous().catch(() => [])) { const k = loose(t), n = k.split('|')[0]; if (!cat.has(k)) cat.set(k, t); catT.set(n, catT.has(n) && lead(catT.get(n)?.artist) !== lead(t.artist) ? null : t); }
-  for (const [i, f] of list.entries()) {
-    if (list.length > 3) toast(`جاي أضيف ${i + 1} من ${list.length}`);
+  const from = new Set([...tracks.values()].filter(t => t.hasFile && t.from).map(t => t.from)), say = () => { if (list.length > 3) toast(`جاي أضيف ${Math.min(list.length, ++done)} من ${list.length}`); }, left = new Set();
+  for (const a of wanted.values()) for (const t of a) left.add(t);
+  // نقرأ الأسماء أول، حتى النسخة المطابقة تماماً تاخذ مكانها قبل الريمكس واللايف، والملف الأكبر قبل الأصغر
+  const jobs = [];
+  for (const f of list) {
+    const g = tidy(await readTags(f)), vid = isVideo(f) && !/^audio\//.test(f.type), back = loose({ title: g.artist, artist: g.title });
+    let k = loose(g); if (!wanted.has(k) && !cat.has(k) && (wanted.has(back) || cat.has(back))) { k = back; [g.title, g.artist] = [g.artist, g.title]; }
+    jobs.push({ f, g, vid, k, hit: target ? tracks.get(target) : (wanted.get(k) || []).some(t => exact(t) === exact(g)) });
+  }
+  jobs.sort((x, y) => !!y.hit - !!x.hit || y.f.size - x.f.size);
+  const base = t => norm(String(t.title).replace(/\s+[-–—]\s.*$|\s*[([].*$/g, '')), latin = s => /[a-z]/i.test(s);
+  for (const { f, g, vid, k: k0 } of jobs) {
+    say(); let k = k0;
     try {
-      const g = tidy(await readTags(f)), vid = isVideo(f) && !/^audio\//.test(f.type), back = loose({ title: g.artist, artist: g.title });
-      let k = loose(g); if (!wanted.has(k) && !cat.has(k) && (wanted.has(back) || cat.has(back))) { k = back; [g.title, g.artist] = [g.artist, g.title]; }
-      const hit = target ? tracks.get(target) : wanted.get(k) || (!g.artist && byTitle.get(norm(g.title))) || null, c = !hit && !target && (cat.get(k) || !g.artist && catT.get(k.split('|')[0])) || null;
-      if (c) { g.title = c.title; g.artist = c.artist; k = loose(c); }
-      if (!hit && have.has(k)) { same++; continue; }
+      const long = await duration(f, vid), mine = t => left.has(t), ex = exact(g), dup = a => a?.some(t => exact(t) === ex || near(t.duration, long, .3));
+      if (!target && from.has(ex)) { same++; continue; }
+      let hit = target ? tracks.get(target) : null;
+      if (!hit && !dup(have.get(k)?.filter(t => exact(t) === ex))) {
+        const c = (wanted.get(k) || []).filter(mine); hit = c.find(t => exact(t) === ex);
+        if (!hit && dup(have.get(k))) { same++; continue; }
+        hit ||= c.sort((x, y) => Math.abs(x.duration - long) - Math.abs(y.duration - long))[0];
+        // نفس الفنان ونفس الطول، والاسم مكتوب بشكل ثاني (Radio Edit، أو عربي وإنگليزي)
+        if (!hit && g.artist) { const r = [...left].filter(t => lead(t.artist) === lead(g.artist) && near(t.duration, long) && (base(t) === base(g) || latin(t.title) !== latin(g.title))); if (r.length === 1) hit = r[0]; }
+        if (!hit && !g.artist) { const t = byTitle.get(norm(g.title)); if (t && mine(t)) hit = t; }
+      } else if (!hit) { same++; continue; }
+      const c = !hit && (cat.get(k) || !g.artist && catT.get(k.split('|')[0])) || null;
+      if (c) { if (!g.artist) { g.title = c.title; g.artist = c.artist; } k = loose(c); if (have.get(k)?.some(t => exact(t) === exact(g))) { same++; continue; } }
       const id = hit?.id || 'my_' + db.uid();
       const t = {
         ...(hit || { id, source: 'local', title: g.title, artist: g.artist || '', album: g.album || c?.album || '', artUrl: c?.artUrl || '', addedAt: Date.now() }),
-        kind: vid ? 'video' : 'audio', hasFile: true, loud: undefined, size: f.size, format: (f.name.split('.').pop() || '').toUpperCase(),
+        from: ex, kind: vid ? 'video' : 'audio', hasFile: true, loud: undefined, size: f.size, format: (f.name.split('.').pop() || '').toUpperCase(),
         genre: hit?.genre || g.genre || c?.genre || '', tags: hit?.tags || [], art: g.art || hit?.art || undefined,
       };
-      t.duration = await duration(f, vid) || hit?.duration || 0;
+      t.duration = long || hit?.duration || 0;
       const type = f.type || (vid ? 'video/mp4' : 'audio/mpeg');
       await db.write([{ store: 'files', put: { id, blob: new Blob([f], { type }) } }, { store: 'tracks', put: t }]);
-      tracks.set(id, t); have.add(k); wanted.delete(k); urls.delete(id); hit ? matched++ : added++;
+      tracks.set(id, t); put(have, k, t); from.add(ex); if (hit) left.delete(hit); urls.delete(id); hit ? matched++ : added++;
     } catch (e) { fail(e); if (e?.name === 'QuotaExceededError') break; }
   }
   keepStorage();
