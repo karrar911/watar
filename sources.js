@@ -199,11 +199,11 @@ export async function searchLive(q, { set = 'live', rows = 60, signal } = {}) {
 
 /* ---------- Jamendo عن طريق بحث Openverse المفتوح ---------- */
 // أغاني كاملة برخص مفتوحة، قائمتها جاهزة ويه البرنامج (tools/free.py) فما بيها حد يومي
-export const FREE_KINDS = { pop: 'بوب', rap: 'راب', electronic: 'إلكترونيك', rock: 'روك', country: 'كانتري وفولك', rnb: 'سول وبلوز', jazz: 'جاز', classical: 'كلاسيك', arabic: 'عربي', other: 'منوعة' };
+export const FREE_KINDS = { stars: 'مشاهير (حفلات)', pop: 'بوب', rap: 'راب', electronic: 'إلكترونيك', rock: 'روك', country: 'كانتري وفولك', rnb: 'سول وبلوز', jazz: 'جاز', classical: 'كلاسيك', arabic: 'عربي', other: 'منوعة' };
 let freeP;
-export const freeSongs = () => freeP ||= json('free.json').then(a => a.map(([al, f, title, artist, album, g, duration, bytes, license]) => {
+export const freeSongs = () => freeP ||= Promise.all([json('live.json').catch(() => []), json('free.json')]).then(a => a.flat().map(([al, f, title, artist, album, g, duration, bytes, license]) => {
   const url = `${IA}/download/${encodeURIComponent(al)}/${f.split('/').map(encodeURIComponent).join('/')}`;
-  return { id: 'ia_' + al + '/' + f.replace(/\.[^.]+$/, ''), source: 'archive', kind: 'audio', title, artist, album, genre: FREE_KINDS[g] === 'منوعة' ? '' : g, fk: g, tags: [], duration, artUrl: `${IA}/services/img/${encodeURIComponent(al)}`, stream: url, download: url, downloadSmall: url, format: 'MP3', bytes, bytesSmall: bytes, license, page: `${IA}/details/${al}` };
+  return { id: 'ia_' + al + '/' + f.replace(/\.[^.]+$/, ''), source: 'archive', kind: 'audio', title, artist, album, genre: g === 'other' || g === 'stars' ? '' : g, fk: g, tags: [], duration, artUrl: `${IA}/services/img/${encodeURIComponent(al)}`, stream: url, download: url, downloadSmall: url, format: 'MP3', bytes, bytesSmall: bytes, license, page: `${IA}/details/${al}` };
 })).catch(e => { freeP = null; throw e; });
 // Jamendo ينطي 10 بحوث باليوم بس، فنحفظ نتائجه أسبوعين وما نستخدمه إلا بقسم التحميل
 export async function searchJamendo(q, { signal } = {}) {

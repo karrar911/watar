@@ -521,10 +521,11 @@ const SHELVES = [
   { name: 'أشهر أغاني البوب', get: () => src.starHits('pop') }, { name: 'أشهر الأغاني العربية', get: () => src.starHits('arabic') },
   { name: 'أشهر أغاني الراب', get: () => src.starHits('rap') }, { name: 'أشهر أغاني الكانتري', get: () => src.starHits('country') },
 ];
+const LIVE = { name: 'مشاهير تتحمل أغانيهم (حفلات)', get: async () => (await src.freeSongs()).filter(t => t.fk === 'stars') };
 const FREE = { name: 'تتحمل كاملة وتشتغل بدون إنترنت', get: async () => (await src.freeSongs()).filter(t => t.fk === 'pop') };
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v10:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v11:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -536,7 +537,7 @@ function taste() {
 }
 // كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
 async function loadShelves(mine, onShelf) {
-  const want = [...SHELVES, ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['pop', 'rap', 'country', 'arabic', 'rnb', 'dance', 'rock', 'kpop', 'latin'].map(topShelf), FREE], seen = new Set(), got = [];
+  const want = [...SHELVES, ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['pop', 'rap', 'country', 'arabic', 'rnb', 'dance', 'rock', 'kpop', 'latin'].map(topShelf), LIVE, FREE], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
     if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 50) : (await src.chart(s.chart)).items.slice(0, 50); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
@@ -611,7 +612,7 @@ const pages = {
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
       ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
       <section id="stars" aria-label="مغنين"></section>
-      ${topChips()}<section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section><section class="set"><h2>ألبومات تتحمل كاملة</h2><p>حفلات لمشاهير مثل John Mayer وMaroon 5، وFree Music Archive وMusopen. تسمعها بدون إنترنت وبالخلفية.</p><div class="acts"><button class="btn" data-act="go-live">${ic('down')} تصفح الألبومات</button></div></section>
+      ${topChips()}<section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section><section class="set"><h2>ألبومات تتحمل كاملة</h2><p>حفلات لمشاهير مثل John Mayer وJack Johnson، وFree Music Archive وMusopen. تسمعها بدون إنترنت وبالخلفية.</p><div class="acts"><button class="btn" data-act="go-live">${ic('down')} تصفح الألبومات</button></div></section>
       ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
     fillStars(); fillShelves();
   },
@@ -697,15 +698,17 @@ const pages = {
       <section class="set"><h2>منين تجي الأغاني؟</h2><p>من مشغّل يوتيوب الرسمي وAudius وJamendo وInternet Archive، والكلمات من LRCLIB. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
   },
 };
-let sCtl, freeKind = 'pop';
+const freeKinds = new Set();   // فارغ = الكل
+let sCtl;
 async function runSearch() {
   const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
   const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
   if (!q && searchTab === 'live') { show(freeTop() + '<p class="wait">جاي أجيب الألبومات…</p>'); try { show(freeTop() + liveHTML(await src.searchLive('', { set: freeSet, signal: c.signal })) + freeSites); } catch (e) { if (e.name !== 'AbortError') show(freeTop() + empty('الألبومات ما وصلت', 'جرب مرة ثانية بعد شوية.')); } return; }
   if (!q && searchTab === 'free') {
     try {
-      const all = await src.freeSongs(), a = known(shuffled(all.filter(t => t.fk === freeKind)));
-      show(`<div class="chips">${Object.entries(src.FREE_KINDS).filter(([k]) => all.some(t => t.fk === k)).map(([k, n]) => `<button class="chip${freeKind === k ? ' on' : ''}" data-act="free-kind" data-id="${k}">${n}</button>`).join('')}</div><h2>${src.FREE_KINDS[freeKind]}: ${songs(a.length)} تتحمل كاملة</h2>${listHTML(a)}`);
+      const all = await src.freeSongs(), on = k => freeKinds.has(k), pick = all.filter(t => !freeKinds.size || on(t.fk)), a = known(shuffled(pick));
+      const chip = (k, n, act) => `<button class="chip${act ? ' on' : ''}" data-act="free-kind" data-id="${k}" aria-pressed="${act}">${n}</button>`;
+      show(`<div class="chips">${chip('all', 'الكل', !freeKinds.size)}${Object.entries(src.FREE_KINDS).filter(([k]) => all.some(t => t.fk === k)).map(([k, n]) => chip(k, n, on(k))).join('')}</div><p>تگدر تختار أكثر من نوع سوا.</p><h2>${freeKinds.size ? [...freeKinds].map(k => src.FREE_KINDS[k]).join(' + ') : 'الكل'}: ${songs(a.length)} تتحمل كاملة</h2>${listHTML(a)}`);
     } catch { show(empty('القائمة ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
     return;
   }
@@ -833,7 +836,7 @@ const acts = {
   'free-songs': () => { dlg.close(); closeSheet(); searchTab = 'free'; searchQ = ''; route === 'search' ? go() : location.hash = 'search'; },
   'live-of': id => { const t = T(id); dlg.close(); closeSheet(); searchTab = 'live'; freeSet = 'live'; searchQ = String(t.artist || '').split(/,|&|;/)[0].trim(); route === 'search' ? go() : location.hash = 'search'; },
   'go-artist': id => { dlg.close(); closeSheet(); location.hash = 'artist/' + encodeURIComponent(String(T(id).artist || '').split(/,|;/)[0].trim()); },
-  'free-kind': k => { freeKind = k; return runSearch(); },
+  'free-kind': k => { if (k === 'all') freeKinds.clear(); else freeKinds.delete(k) || freeKinds.add(k); return runSearch(); },
   'free-set': k => { freeSet = k; return runSearch(); },
   'go-live': () => { searchTab = 'live'; searchQ = ''; location.hash = 'search'; },
   'open-lyr': () => { if (!cur()) return; prefs.mode = 'lyrics'; savePrefs(); openSheet(); paintMode(); },
