@@ -735,5 +735,10 @@ document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterb
     if (last && tracks.get(last.cur)) { queue = last.queue; pos = queue.indexOf(last.cur); paintPlayer(); if (tracks.get(last.cur).hasFile) { const f = await db.get('files', last.cur); if (f) { media = tracks.get(last.cur).kind === 'video' ? video : audio; curUrl = URL.createObjectURL(f.blob); media.src = curUrl; } } else if (cur().stream && navigator.onLine) media.src = curUrl = cur().stream; }
   } catch (e) { fail(new Error('المتصفح مانع حفظ البيانات. إذا جاي تستخدم وضع التخفي، افتح البرنامج بنافذة عادية.')); }
   $('#volume').value = media.volume = prefs.volume; sidebar(); paintState(); go();
-  if ('serviceWorker' in navigator && !window.chrome?.webview) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+  if ('serviceWorker' in navigator && !window.chrome?.webview) {
+    // نسخة جديدة: نفتحها مباشرة إذا ماكو شي شغال، وإلا بالفتحة الجاية
+    const had = !!navigator.serviceWorker.controller, t0 = Date.now();
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && media.paused && !dlg.open && Date.now() - t0 < 60000) location.reload(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => document.addEventListener('visibilitychange', () => document.hidden || r.update().catch(() => {}))).catch(e => console.warn('sw', e));
+  }
 })();
