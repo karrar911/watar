@@ -10,7 +10,9 @@ function keep(k, v) {
 }
 export const videoId = s => String(s).trim().match(/^[\w-]{11}$/)?.[0] || String(s).match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|embed|live)\/)([\w-]{11})/)?.[1] || '';
 export const remember = (k, id) => keep(k, { v: [id], own: 1, at: Date.now() });
-export function forget(k, id) { const e = cache()[k]; keep(k, { v: (e?.v || []).filter(x => x !== id), bad: [...e?.bad || [], id], at: Date.now(), full: e?.full }); }
+// blocked: صاحب الفيديو مانع تشغيله خارج يوتيوب
+export const pageOnly = k => { const e = cache()[k]; return e && !e.v.length && e.page || ''; };
+export function forget(k, id, blocked) { const e = cache()[k]; keep(k, { page: blocked ? id : e?.page, v: (e?.v || []).filter(x => x !== id), bad: [...e?.bad || [], id], at: Date.now(), full: e?.full }); }
 
 // الفيديوات الرسمية المسجلة بويكي بيانات المفتوحة
 async function fromWikidata(t, norm) {
@@ -35,7 +37,7 @@ export function findVideo(t, { k, norm, key }) {
     let v = [], failed = false; const good = a => a.filter(x => !e?.bad?.includes(x));
     try { v = good(await fromWikidata(t, norm)); } catch { failed = true; }
     if (!v.length && key) try { v = good(await fromKey(t, key)); } catch (x) { failed = true; console.warn('yt key', x.message); }
-    if (v.length || !failed) keep(k, { v: [...new Set(v)].slice(0, 5), bad: e?.bad, full: !!key, at: Date.now() });
+    if (v.length || !failed) keep(k, { v: [...new Set(v)].slice(0, 5), bad: e?.bad, page: e?.page, full: !!key, at: Date.now() });
     return v[0] || '';
   })().finally(() => busy.delete(k)));
   return busy.get(k);

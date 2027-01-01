@@ -3,7 +3,7 @@ import { readTags, isAudio, isVideo, duration } from './tags.js';
 import * as src from './sources.js';
 import { createSync } from './sync.js';
 import { showCode } from './link.js';
-import { Tube, findVideo, forget, remember, videoId } from './tube.js';
+import { Tube, findVideo, forget, pageOnly, remember, videoId } from './tube.js';
 import { getLyrics, lyricsHTML, painter, beat } from './lyrics.js';
 
 /* ================= أدوات ================= */
@@ -102,16 +102,18 @@ function needFile(id) {
   if (t?.stream || t?.source === 'audius' || t?.source === 'archive') return toast('هاي الأغنية مو محمّلة، وتحتاج إنترنت حتى تشتغل.');
   toast(`«${t?.title}» بعدها بدون ملف`, ['أضف ملفها', 'attach', id]);
 }
+const shell = window.chrome?.webview;   // برنامج الويندوز: يگدر يفتح يوتيوب نفسه بلوحة داخله
+let autoLoad = false, pickFor = '';
 const lookup = t => findVideo(t, { k: keyOf(t), norm, key: prefs.ytKey });
 async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
   const t = cur(), no = ++loadNo, clip = prefs.mode === 'clip' && t?.hasFile && t.kind !== 'video';
   if (!t) return;
-  audio.pause(); video.pause(); tube.pause(); document.body.classList.remove('tube-shut');
+  autoLoad = auto; audio.pause(); video.pause(); tube.pause(); document.body.classList.remove('tube-shut');
   let url = '', vid = yt || '';
   if (yt === undefined && navigator.onLine && (tubeable(t) || clip)) {
     paintPlayer(); markRows(); document.body.classList.add('finding');
     vid = await lookup(t).catch(() => ''); if (no !== loadNo) return;
-    if (clip && !vid && !quiet) toast('ما لگيت فيديو كليب لهاي الأغنية، فشغّلت ملفها', ['ضيف رابطه', 'yt', t.id]);
+    if (clip && !vid && !quiet) toast('ما لگيت فيديو كليب لهاي الأغنية، فشغّلت ملفها', [shell ? 'اختاره من يوتيوب' : 'ضيف رابطه', 'yt', t.id]);
   }
   document.body.classList.remove('finding');
   if (vid) t.yt = vid;
@@ -120,18 +122,19 @@ async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
     if (no !== loadNo) return;
     if (f) url = URL.createObjectURL(f.blob); else { t.hasFile = false; save(t); }
   }
+  if (!vid && !t.hasFile && shell && !auto && !quiet && yt === undefined && pageOnly(keyOf(t))) { media.removeAttribute('src'); media.load(); paintPlayer(); markRows(); return shell.postMessage('yt-watch|' + pageOnly(keyOf(t))); }
   if (!vid) url ||= navigator.onLine ? t.stream : '';
   if (!url && !vid) {
     paintPlayer(); markRows(); if (quiet) return;
     if (auto && ++misses < 6 && pos + 1 < queue.length) return step(1, true);
-    return navigator.onLine ? toast(`ما لگيت «${t.title}» كاملة`, ['ضيف رابطها', 'yt', t.id]) : needFile(t.id);
+    return navigator.onLine ? toast(`ما لگيت «${t.title}» كاملة`, [shell ? 'اختارها من يوتيوب' : 'ضيف رابطها', 'yt', t.id]) : needFile(t.id);
   }
   if (curUrl.startsWith('blob:')) URL.revokeObjectURL(curUrl);
   const next = vid ? tube : t.kind === 'video' ? video : audio;
   if (next !== media) { media.removeAttribute('src'); media.load(); media = next; }
   const part = !vid && !!t.preview && !t.hasFile;
   for (const [c, on] of [['is-video', next === video], ['is-tube', next === tube], ['is-preview', part]]) document.body.classList.toggle(c, on);
-  if (part && !quiet) toast('ما لگيت الأغنية كاملة، هذا مقطع 30 ثانية', ['ضيف رابطها', 'yt', t.id]);
+  if (part && !quiet) toast('ما لگيت الأغنية كاملة، هذا مقطع 30 ثانية', [shell ? 'اختارها من يوتيوب' : 'ضيف رابطها', 'yt', t.id]);
   curUrl = vid || url; media.src = curUrl; media.volume = prefs.volume; if (at) media.currentTime = at;
   paintPlayer(); markRows(); placeTube(); wantLyrics();
   if (autoplay && sync.live()) sync.begin().catch(fail);
@@ -173,7 +176,7 @@ for (const m of [audio, video, tube]) {
   m.addEventListener('timeupdate', () => m === media && paintTime());
   m.addEventListener('error', () => {
     if (m !== media || !m.getAttribute('src') || sync.following) return;
-    if (m === tube) { if (tube.error !== -1) { forget(keyOf(cur()), tube.src); return load(true, false, { auto: true }); } return load(true, false, { yt: '', auto: true }); }
+    if (m === tube) { if (tube.error !== -1) { forget(keyOf(cur()), tube.src, tube.error === 101 || tube.error === 150); return load(true, false, { auto: autoLoad }); } return load(true, false, { yt: '', auto: true }); }
     toast(`ما گدرت أشغّل «${cur()?.title}»`);
     if (++misses < 4 && pos + 1 < queue.length) step(1, true);
   });
@@ -491,12 +494,13 @@ const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).s
 
 /* ================= مقترحات الرئيسية ================= */
 const SHELVES = [
+  { name: 'بوب تتحمل كاملة', get: () => src.searchJamendo('pop') },
   { name: 'بوب كاملة من فنانين مستقلين', g: 'Pop' }, { name: 'كاملة ورائجة من فنانين مستقلين', get: () => src.trending('', 30) },
   { name: 'نغمات عربية كاملة', get: () => src.searchAudius('arabic', { limit: 30 }) },
 ];
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v4:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v5:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -571,13 +575,13 @@ const pages = {
       <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
       ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
-      ${topChips()}<section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
+      ${topChips()}<section class="set"><h2>حفلات كاملة بجودة FLAC</h2><p>فنانين سامحين بتحميل حفلاتهم، وتسمعها بدون إنترنت.</p><div class="acts"><button class="btn" data-act="go-live">${ic('down')} تصفح الحفلات</button></div></section><section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
       ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
     fillShelves();
   },
   search() {
     setView(`<form class="sbox" role="search">${ic('search')}<input id="q" type="search" dir="auto" placeholder="شنو تريد تسمع؟" value="${esc(searchQ)}" aria-label="بحث" autocomplete="off" enterkeyhint="search"></form>
-      <div class="chips">${[['songs', 'أغاني'], ['free', 'مسموح تحميلها'], ['albums', 'ألبومات كاملة'], ['videos', 'فيديوهات'], ['mine', 'بمكتبتي']].map(([k, n]) => `<button class="chip${searchTab === k ? ' on' : ''}" data-act="stab" data-id="${k}">${n}</button>`).join('')}</div><div id="res"></div>`);
+      <div class="chips">${[['songs', 'أغاني'], ['free', 'مسموح تحميلها'], ['live', 'حفلات FLAC'], ['albums', 'ألبومات كاملة'], ['videos', 'فيديوهات'], ['mine', 'بمكتبتي']].map(([k, n]) => `<button class="chip${searchTab === k ? ' on' : ''}" data-act="stab" data-id="${k}">${n}</button>`).join('')}</div><div id="res"></div>`);
     runSearch(); if (!searchQ && matchMedia('(min-width:800px)').matches) $('#q').focus();
   },
   library() {
@@ -637,13 +641,14 @@ const pages = {
       <section class="set"><h2>مكتبتك</h2><p>انقل لايكاتك وبلاي ليستاتك بين أجهزتك بملف واحد. يقرأ أيضاً ملفات البيانات اللي تطلبها من حسابك بسبوتيفاي (JSON) وملفات CSV.</p><div class="acts">${btn('import', 'file', 'استورد مكتبة')}${btn('export', 'down', 'نسخة احتياطية')}</div></section>
       <section class="set"><h2>المساحة</h2><p>مستخدم ${mb(e.usage || 0)}${e.quota ? ` من ${mb(e.quota)} متاحة للبرنامج` : ''}.</p></section>
       <section class="set"><h2>تثبيت البرنامج</h2><p>بالحاسبة وأندرويد: قائمة المتصفح، وبعدها «تثبيت». بالآيفون: زر المشاركة بسفاري، وبعدها «إضافة إلى الشاشة الرئيسية».</p></section>
-      <section class="set"><h2>منين تجي الأغاني؟</h2><p>الكاملة من مشغّل يوتيوب الرسمي وAudius وInternet Archive، والكلمات من LRCLIB. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
+      <section class="set"><h2>منين تجي الأغاني؟</h2><p>من مشغّل يوتيوب الرسمي وAudius وJamendo وInternet Archive، والكلمات من LRCLIB. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
   },
 };
 let sCtl;
 async function runSearch() {
   const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
   const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
+  if (!q && searchTab === 'live') { show('<p class="wait">جاي أجيب الحفلات…</p>'); try { show(liveHTML(await src.searchLive('', { signal: c.signal }))); } catch (e) { if (e.name !== 'AbortError') show(empty('الحفلات ما وصلت', 'جرب مرة ثانية بعد شوية.')); } return; }
   if (!q) {
     show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<p class="wait">جاي أجيب الأغاني…</p>`);
     try { const a = known(preferMine(await src.topSongs('pop'))); show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<h2>بوب</h2>${listHTML(a)}`); } catch { show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}`); }
@@ -654,11 +659,15 @@ async function runSearch() {
   const top = mine.length ? `<h2>بمكتبتك</h2>${listHTML(mine)}` : '';
   show(top + '<p class="wait">جاي أدور…</p>');
   try {
-    if (searchTab === 'albums' || searchTab === 'videos') {
+    if (searchTab === 'live') {
+      const a = await src.searchLive(q, { signal: c.signal }); show(a.length ? liveHTML(a) : empty('ماكو حفلات مسموحة بهذا الاسم', 'جرب اسم الفنان بالإنگليزي.'));
+    } else if (searchTab === 'albums' || searchTab === 'videos') {
       const a = await src.searchArchive(q, { video: searchTab === 'videos', signal: c.signal });
       show(a.length ? `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.artist)).join('')}</div>` : empty('ما لگيت شي بهذا الاسم', 'جرب كلمة ثانية أو اكتبها بالإنگليزي.'));
     } else {
-      const a = known(await src.searchAudius(q, { onlyDownload: searchTab === 'free', signal: c.signal }));
+      const two = await Promise.allSettled([src.searchAudius(q, { onlyDownload: searchTab === 'free', signal: c.signal }), src.searchJamendo(q, { signal: c.signal })]); if (c.signal.aborted) return;
+      if (two.every(x => x.status === 'rejected')) throw two[0].reason;
+      const [x, y] = two.map(r => r.value || []), a = known(x.slice(0, 12).concat(y, x.slice(12)));
       show(top + (a.length ? `<h2>من الإنترنت</h2>${listHTML(a)}` : empty('ما لگيتها بالمصادر المفتوحة', 'أغاني الشركات الكبيرة أغلبها ما موجودة هنا. إذا عندك ملفها أضفه من جهازك.', btn('add-files', 'plus', 'أضف ملف'))));
     }
   } catch (e) { if (e.name !== 'AbortError') show(top + empty(navigator.onLine ? 'المصدر ما رد' : 'ماكو إنترنت', navigator.onLine ? 'جرب مرة ثانية بعد شوية.' : 'البحث بمكتبتك يشتغل، والباقي يحتاج إنترنت.')); }
@@ -715,6 +724,14 @@ async function like(id) {
 const openSheet = () => { document.body.classList.add('sheet'); $('#sheet').inert = false; placeTube(); paintTime(); drawStrings(); };
 const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').inert = true; placeTube(); };
 
+async function useVideo(t, v) {
+  remember(keyOf(t), v); t.yt = v; if (tracks.has(t.id)) await save(t); sync.act();
+  if (cur()?.id !== t.id) { queue.splice(pos + 1, 0, t.id); pos++; } return load(true, false, { yt: v });
+}
+shell?.addEventListener('message', e => { const v = String(e.data).match(/^yt-pick\|([\w-]{11})$/)?.[1], t = T(pickFor); if (v && t) useVideo(t, v).catch(fail); });
+
+const liveHTML = a => `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.sub)).join('')}</div>`;
+
 const acts = {
   play: (id, el) => { if (id === cur()?.id) return toggle(); return playList(lists.get(el.closest('[data-list]')?.dataset.list)?.ids || [id], id); },
   'play-all': () => playList(pageIds()), 'shuffle-all': () => playList(pageIds(), null, { shuffle: true }), 'dl-all': () => downloadMany(pageIds()),
@@ -725,11 +742,11 @@ const acts = {
   unlock: () => { dlg.close(); media.play().catch(() => {}); sync.resume(); },
   yt: id => {
     const t = T(id) || cur(); if (!t) return;
+    if (shell) { if (dlg.open) dlg.close(); if (!media.paused) { sync.act(); media.pause(); } pickFor = t.id; return shell.postMessage('yt-search|' + `${t.artist} ${t.title}`); }
     modal(`<form class="ask"><h2>فيديو الأغنية</h2><p>افتح يوتيوب، انسخ رابط «${esc(t.title)}» والصقه هنا. تشتغل كاملة داخل وتر، وينحفظ الرابط.</p><div class="acts"><a class="btn" href="https://www.youtube.com/results?search_query=${encodeURIComponent(`${t.artist} ${t.title}`)}" target="_blank" rel="noopener">${ic('search')} دور بيوتيوب</a></div><label>رابط الفيديو<input name="v" dir="ltr" autocomplete="off" placeholder="https://youtu.be/…" required></label><div class="acts"><button class="btn pri">شغّلها</button><button type="button" class="btn" data-act="close">إلغاء</button></div></form>`);
     const f = $('form', dlg); f.onsubmit = async e => {
       e.preventDefault(); const v = videoId(f.v.value); if (!v) return toast('هذا مو رابط فيديو من يوتيوب');
-      dlg.close(); remember(keyOf(t), v); t.yt = v; if (tracks.has(t.id)) await save(t); sync.act();
-      if (cur()?.id !== t.id) { queue.splice(pos + 1, 0, t.id); pos++; } return load(true, false, { yt: v });
+      dlg.close(); return useVideo(t, v);
     };
   },
   mode: async id => {
@@ -739,6 +756,7 @@ const acts = {
   lyr: s => { sync.act(); media.currentTime = Math.max(0, +s - (cur().lyOff || 0)); if (media.paused) media.play().catch(fail); },
   'ly-off': async d => { const t = cur(); t.lyOff = Math.round(((t.lyOff || 0) + +d) * 10) / 10; paintTune(); if (tracks.has(t.id)) await save(t); },
   'ly-now': async () => { const t = cur(), l = lyFirst; if (l === null) return; t.lyOff = Math.round((l - media.currentTime) * 10) / 10; paintTune(); lyPaint?.(media.currentTime + t.lyOff, true); if (tracks.has(t.id)) await save(t); },
+  'go-live': () => { searchTab = 'live'; searchQ = ''; location.hash = 'search'; },
   'open-lyr': () => { if (!cur()) return; prefs.mode = 'lyrics'; savePrefs(); openSheet(); paintMode(); },
   'tube-close': () => { sync.act(); media.pause(); document.body.classList.add('tube-shut'); },
   'retry-sug': () => { $('#sug').innerHTML = '<p class="wait">جاي أجيب أغاني…</p>'; return fillShelves(); },

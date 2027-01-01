@@ -141,6 +141,22 @@ export async function albumTracks(id) {
   return { title: one(md.title) || id, artist: one(md.creator), license: md.licenseurl, video, tracks: list.sort((a, b) => a.no - b.no) };
 }
 
+// حفلات كاملة: فنانين سامحين لجمهورهم يسجل ويتبادل حفلاتهم، وأغلبها FLAC. نستثني اللي للسماع بس
+export async function searchLive(q, { rows = 60, signal } = {}) {
+  const words = clean(q || ''), p = new URLSearchParams({ q: `collection:etree AND mediatype:etree AND NOT collection:stream_only${words ? ` AND (creator:(${words}) OR title:(${words}))` : ''}`, rows: words ? rows : 300, output: 'json' });
+  for (const f of ['identifier', 'title', 'creator', 'date']) p.append('fl[]', f); p.append('sort[]', 'downloads desc');
+  const seen = new Set(), all = ((await json(`${IA}/advancedsearch.php?${p}`, signal)).response?.docs || []).map(x => ({ id: x.identifier, artist: one(x.creator), title: one(x.creator) || one(x.title), sub: one(x.title).replace(/^.*? Live at /, '').replace(/ on (\d{4}).*$/, ' · $1'), artUrl: `${IA}/services/img/${encodeURIComponent(x.identifier)}` }));
+  return words ? all : all.filter(x => !seen.has(x.artist) && seen.add(x.artist)).slice(0, rows);
+}
+
+/* ---------- Jamendo عن طريق بحث Openverse المفتوح ---------- */
+export async function searchJamendo(q, { signal } = {}) {
+  const words = clean(q); if (!words) return [];
+  const d = await json('https://api.openverse.org/v1/audio/?source=jamendo&category=music&page_size=20&q=' + encodeURIComponent(words), signal);
+  return (d.results || []).filter(x => x.url?.startsWith('https://')).map(x => ({ id: 'ja_' + x.id, source: 'jamendo', kind: 'audio', title: x.title, artist: x.creator || '', album: x.audio_set?.title || '', genre: x.genres?.[0] || '', tags: (x.tags || []).slice(0, 8).map(t => t.name),
+    duration: Math.round((x.duration || 0) / 1000), artUrl: x.thumbnail || '', stream: x.url, download: x.url, downloadSmall: x.url, format: 'MP3', license: x.license_url || '', page: x.foreign_landing_url || '' }));
+}
+
 /* ---------- تحميل مع نسبة التقدم ---------- */
 export async function fetchBlob(url, onProgress, expect = 0, signal) {
   const r = await fetch(url, { signal });
