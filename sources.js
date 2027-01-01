@@ -198,8 +198,24 @@ export async function searchLive(q, { set = 'live', rows = 60, signal } = {}) {
 }
 
 /* ---------- Jamendo عن طريق بحث Openverse المفتوح ---------- */
+// أغاني كاملة برخص مفتوحة، قائمتها جاهزة ويه البرنامج (tools/free.py) فما بيها حد يومي
+export const FREE_KINDS = { pop: 'بوب', rap: 'راب', electronic: 'إلكترونيك', rock: 'روك', country: 'كانتري وفولك', rnb: 'سول وبلوز', jazz: 'جاز', classical: 'كلاسيك', arabic: 'عربي', other: 'منوعة' };
+let freeP;
+export const freeSongs = () => freeP ||= json('free.json').then(a => a.map(([al, f, title, artist, album, g, duration, bytes, license]) => {
+  const url = `${IA}/download/${encodeURIComponent(al)}/${f.split('/').map(encodeURIComponent).join('/')}`;
+  return { id: 'ia_' + al + '/' + f.replace(/\.[^.]+$/, ''), source: 'archive', kind: 'audio', title, artist, album, genre: FREE_KINDS[g] === 'منوعة' ? '' : g, fk: g, tags: [], duration, artUrl: `${IA}/services/img/${encodeURIComponent(al)}`, stream: url, download: url, downloadSmall: url, format: 'MP3', bytes, bytesSmall: bytes, license, page: `${IA}/details/${al}` };
+})).catch(e => { freeP = null; throw e; });
+// Jamendo ينطي 10 بحوث باليوم بس، فنحفظ نتائجه أسبوعين وما نستخدمه إلا بقسم التحميل
 export async function searchJamendo(q, { signal } = {}) {
-  const words = clean(q); if (!words) return [];
+  const words = clean(q).toLowerCase(); if (!words) return [];
+  let m = {}; try { m = JSON.parse(localStorage.getItem('watar-ja')) || {}; } catch { /* فارغ */ }
+  if (m[words] && Date.now() - m[words].at < 12096e5) return m[words].a;
+  const a = await jamendo(words, signal); m[words] = { at: Date.now(), a };
+  for (const k of Object.keys(m).sort((x, y) => m[y].at - m[x].at).slice(25)) delete m[k];
+  try { localStorage.setItem('watar-ja', JSON.stringify(m)); } catch { /* ماكو مساحة */ }
+  return a;
+}
+async function jamendo(words, signal) {
   const d = await json('https://api.openverse.org/v1/audio/?source=jamendo&category=music&page_size=20&q=' + encodeURIComponent(words), signal);
   return (d.results || []).filter(x => x.url?.startsWith('https://')).map(x => ({ id: 'ja_' + x.id, source: 'jamendo', kind: 'audio', title: x.title, artist: x.creator || '', album: x.audio_set?.title || '', genre: x.genres?.[0] || '', tags: (x.tags || []).slice(0, 8).map(t => t.name),
     duration: Math.round((x.duration || 0) / 1000), artUrl: x.thumbnail || '', stream: x.url, download: x.url, downloadSmall: x.url, format: 'MP3', license: x.license_url || '', page: x.foreign_landing_url || '' }));

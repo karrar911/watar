@@ -521,10 +521,10 @@ const SHELVES = [
   { name: 'أشهر أغاني البوب', get: () => src.starHits('pop') }, { name: 'أشهر الأغاني العربية', get: () => src.starHits('arabic') },
   { name: 'أشهر أغاني الراب', get: () => src.starHits('rap') }, { name: 'أشهر أغاني الكانتري', get: () => src.starHits('country') },
 ];
-const FREE = { name: 'تتحمل كاملة وتشتغل بدون إنترنت', get: () => src.searchJamendo('pop') };
+const FREE = { name: 'تتحمل كاملة وتشتغل بدون إنترنت', get: async () => (await src.freeSongs()).filter(t => t.fk === 'pop') };
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v9:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v10:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -697,11 +697,18 @@ const pages = {
       <section class="set"><h2>منين تجي الأغاني؟</h2><p>من مشغّل يوتيوب الرسمي وAudius وJamendo وInternet Archive، والكلمات من LRCLIB. زر التحميل يظهر بس لما صاحب العمل يسمح. أغانيك وملفاتك تبقى بجهازك وما تنرفع لأي مكان.</p></section>`);
   },
 };
-let sCtl;
+let sCtl, freeKind = 'pop';
 async function runSearch() {
   const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
   const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
   if (!q && searchTab === 'live') { show(freeTop() + '<p class="wait">جاي أجيب الألبومات…</p>'); try { show(freeTop() + liveHTML(await src.searchLive('', { set: freeSet, signal: c.signal })) + freeSites); } catch (e) { if (e.name !== 'AbortError') show(freeTop() + empty('الألبومات ما وصلت', 'جرب مرة ثانية بعد شوية.')); } return; }
+  if (!q && searchTab === 'free') {
+    try {
+      const all = await src.freeSongs(), a = known(shuffled(all.filter(t => t.fk === freeKind)));
+      show(`<div class="chips">${Object.entries(src.FREE_KINDS).filter(([k]) => all.some(t => t.fk === k)).map(([k, n]) => `<button class="chip${freeKind === k ? ' on' : ''}" data-act="free-kind" data-id="${k}">${n}</button>`).join('')}</div><h2>${src.FREE_KINDS[freeKind]}: ${songs(a.length)} تتحمل كاملة</h2>${listHTML(a)}`);
+    } catch { show(empty('القائمة ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
+    return;
+  }
   if (!q) {
     show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<p class="wait">جاي أجيب الأغاني…</p>`);
     try { const a = known(preferMine(await src.topSongs('pop'))); show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<h2>بوب</h2>${listHTML(a)}`); } catch { show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}`); }
@@ -719,9 +726,10 @@ async function runSearch() {
       show(a.length ? `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.artist)).join('')}</div>` : empty('ما لگيت شي بهذا الاسم', 'جرب كلمة ثانية أو اكتبها بالإنگليزي.'));
     } else {
       const free = searchTab === 'free', opt = { signal: c.signal };
-      const r = await Promise.allSettled([free ? [] : src.searchSongs(q, opt), src.searchAudius(q, { ...opt, onlyDownload: free }), src.searchJamendo(q, opt)]); if (c.signal.aborted) return;
+      const want = norm(q).split(' ').filter(Boolean), pack = async () => (await src.freeSongs()).filter(t => { const h = norm(`${t.title} ${t.artist} ${t.album} ${t.fk} ${src.FREE_KINDS[t.fk]}`); return want.every(w => h.includes(w)); }).slice(0, 100);
+      const r = await Promise.allSettled([free ? [] : src.searchSongs(q, opt), src.searchAudius(q, { ...opt, limit: free ? 100 : 40, onlyDownload: free }), free ? src.searchJamendo(q, opt) : [], free ? pack() : []]); if (c.signal.aborted) return;
       if (r.every(x => x.status === 'rejected' || !x.value.length) && r.some(x => x.status === 'rejected')) throw r.find(x => x.status === 'rejected').reason;
-      const [big, x, y] = r.map(v => v.value || []), a = known(preferMine(big)), b = known(x.slice(0, 12).concat(y, x.slice(12)));
+      const [big, x, y, z] = r.map(v => v.value || []), a = known(preferMine(big)), b = known(x.slice(0, 12).concat(y, z, x.slice(12)));
       show(top + (a.length ? `<h2>أغاني</h2>${listHTML(a)}` : '') + (b.length ? `<h2>${free ? 'مسموح تحميلها' : 'من فنانين مستقلين'}</h2>${listHTML(b)}` : '') || empty('ما لگيت شي بهذا الاسم', 'جرب اسم الأغنية أو الفنان بالإنگليزي.', btn('add-files', 'plus', 'أضف ملف')));
     }
   } catch (e) { if (e.name !== 'AbortError') show(top + empty(navigator.onLine ? 'المصدر ما رد' : 'ماكو إنترنت', navigator.onLine ? 'جرب مرة ثانية بعد شوية.' : 'البحث بمكتبتك يشتغل، والباقي يحتاج إنترنت.')); }
@@ -822,9 +830,10 @@ const acts = {
   nodl: id => {
     const t = T(id); modal(`<div class="ask"><h2>«${esc(t.title)}» ما مسموح تحميلها</h2><p>${t.source === 'audius' ? 'صاحب الأغنية ما فتح التحميل.' : 'هاي من أغاني الشركات، تسمعها كاملة أونلاين.'} إذا عندك ملفها، ضيفه وتشتغل بدون إنترنت وبالخلفية.</p><div class="acts">${btn('attach', 'file', 'أضف ملفها', id, 'pri')}${t.page && t.source === 'apple' ? `<a class="btn" href="${esc(t.page)}" target="_blank" rel="noopener">صفحتها بـApple</a>` : ''}${btn('live-of', 'down', 'حفلات الفنان المسموح تحميلها', id)}${btn('free-songs', 'search', 'أغاني مسموح تحميلها', '')}<button class="btn" data-act="close">إغلاق</button></div></div>`);
   },
-  'free-songs': () => { dlg.close(); closeSheet(); searchTab = 'free'; searchQ = 'pop'; route === 'search' ? go() : location.hash = 'search'; },
+  'free-songs': () => { dlg.close(); closeSheet(); searchTab = 'free'; searchQ = ''; route === 'search' ? go() : location.hash = 'search'; },
   'live-of': id => { const t = T(id); dlg.close(); closeSheet(); searchTab = 'live'; freeSet = 'live'; searchQ = String(t.artist || '').split(/,|&|;/)[0].trim(); route === 'search' ? go() : location.hash = 'search'; },
   'go-artist': id => { dlg.close(); closeSheet(); location.hash = 'artist/' + encodeURIComponent(String(T(id).artist || '').split(/,|;/)[0].trim()); },
+  'free-kind': k => { freeKind = k; return runSearch(); },
   'free-set': k => { freeSet = k; return runSearch(); },
   'go-live': () => { searchTab = 'live'; searchQ = ''; location.hash = 'search'; },
   'open-lyr': () => { if (!cur()) return; prefs.mode = 'lyrics'; savePrefs(); openSheet(); paintMode(); },
