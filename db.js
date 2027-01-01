@@ -20,7 +20,14 @@ export async function all(store) { return wrap((await open()).transaction(store)
 export async function get(store, id) { return wrap((await open()).transaction(store).objectStore(store).get(id)); }
 
 // كتابة وحدة أو أكثر بعملية وحدة: إما تنحفظ كلها أو ما ينحفظ شي
-export async function write(ops) {
+// hooks.before يسجل وقت كل تعديل حتى تندمج المكتبتين صح. raw = تعديل جاي من الجهاز الثاني
+export const hooks = { before: null, after: null };
+export async function write(ops, raw = false) {
+  if (!raw) ops = hooks.before?.(ops) || ops;
+  await writeRaw(ops);
+  if (!raw) hooks.after?.();
+}
+async function writeRaw(ops) {
   const d = await open();
   const stores = [...new Set(ops.map(o => o.store))];
   if (!stores.length) return;

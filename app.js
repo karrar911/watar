@@ -1,6 +1,8 @@
 import * as db from './db.js';
 import { readTags, isAudio, isVideo, duration } from './tags.js';
 import * as src from './sources.js';
+import { createSync } from './sync.js';
+import { showCode } from './link.js';
 
 /* ================= أدوات ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -33,7 +35,7 @@ const I = {
   queue: '<path d="M4 6h16M4 11h16M4 16h9M17 14.500v5l3.500-2.500z"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
   file: '<path d="M7 3.500h7L18.500 8v12.500H7zM14 3.500V8h4.500"/>', spark: '<path d="M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800z"/>',
   list: '<path d="M4 6h10M4 11h10M4 16h6M18 6v10.500"/><circle cx="15.800" cy="17" r="2.200"/>', moon: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5 7.500 7.500 0 1 0 19 14.500z"/>',
-  back: '<path d="M9 5l7 7-7 7"/>', video: '<path d="M4 6.500h11v11H4zM15 10.500l5-3v9l-5-3"/>',
+  back: '<path d="M9 5l7 7-7 7"/>', duo: '<rect x="3" y="5" width="12" height="9" rx="1.500"/><path d="M7 18h4"/><rect x="15.500" y="9.500" width="5.500" height="10" rx="1.300"/>', video: '<path d="M4 6.500h11v11H4zM15 10.500l5-3v9l-5-3"/>',
 };
 const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 
@@ -88,7 +90,7 @@ async function playList(ids, start, { shuffle = false } = {}) {
   if (start && !list.includes(start)) return needFile(start);
   if (!list.length) return toast(ids.length ? 'أغاني هاي القائمة تحتاج ملفات. أضف ملفاتها من جهازك.' : 'القائمة فارغة');
   if (shuffle || (prefs.shuffle && ids.length > 1)) { list = shuffled(list); if (start) list = [start, ...list.filter(x => x !== start)]; }
-  queue = list; pos = start ? list.indexOf(start) : 0; misses = 0;
+  sync.act(); queue = list; pos = start ? list.indexOf(start) : 0; misses = 0;
   await load(true);
 }
 function needFile(id) {
@@ -96,7 +98,7 @@ function needFile(id) {
   if (t?.stream || t?.source === 'audius' || t?.source === 'archive') return toast('هاي الأغنية مو محمّلة، وتحتاج إنترنت حتى تشتغل.');
   toast(`«${t?.title}» بعدها بدون ملف`, ['أضف ملفها', 'attach', id]);
 }
-async function load(autoplay) {
+async function load(autoplay, quiet) {
   const t = cur(), no = ++loadNo;
   if (!t) return;
   let url = t.stream;
@@ -105,16 +107,18 @@ async function load(autoplay) {
     if (no !== loadNo) return;
     if (f) url = URL.createObjectURL(f.blob); else { t.hasFile = false; save(t); }
   }
-  if (!url) return needFile(t.id);
+  if (!url) { paintPlayer(); return quiet ? undefined : needFile(t.id); }
   audio.pause(); video.pause();
   if (curUrl.startsWith('blob:')) URL.revokeObjectURL(curUrl);
   const next = t.kind === 'video' ? video : audio;
   if (next !== media) { media.removeAttribute('src'); media.load(); media = next; }
   document.body.classList.toggle('is-video', t.kind === 'video');
-  if (t.preview && !t.hasFile && !load.told) { load.told = true; toast('هذا مقطع 30 ثانية. أضف ملف الأغنية من ⋯ حتى تسمعها كاملة.'); }
+  document.body.classList.toggle('is-preview', !!t.preview && !t.hasFile);
+  if (t.preview && !t.hasFile && !load.told) { load.told = true; toast('هذا مقطع 30 ثانية', ['اسمعها كاملة بيوتيوب', 'yt', t.id]); }
   curUrl = url; media.src = url; media.volume = prefs.volume;
   paintPlayer(); markRows();
-  if (autoplay) media.play().catch(e => { if (e.name === 'NotAllowedError') toast('اضغط تشغيل حتى تبدأ'); });
+  if (autoplay && sync.live()) sync.begin().catch(fail);
+  else if (autoplay) media.play().catch(e => { if (e.name === 'NotAllowedError') toast('اضغط تشغيل حتى تبدأ'); });
   if (tracks.has(t.id)) { t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); save(t).catch(fail); }
   db.put('meta', { id: 'last', queue: queue.filter(x => tracks.has(x)).slice(0, 500), cur: t.id }).catch(() => {});
   if ('mediaSession' in navigator) {
@@ -123,7 +127,8 @@ async function load(autoplay) {
   }
 }
 async function step(d, auto = false) {
-  if (!queue.length) return;
+  if (!queue.length || auto && sync.following) return;
+  if (!auto) sync.act();
   if (d < 0 && media.currentTime > 4) { media.currentTime = 0; return; }
   if (auto && prefs.repeat === 'one') { media.currentTime = 0; media.play(); return; }
   if (pos + d >= queue.length) {
@@ -142,20 +147,20 @@ async function extend() {
   }
   queue.push(...more.map(x => x.id)); return more.length > 0;
 }
-const toggle = () => { if (!cur()) return; media.paused ? media.play().catch(fail) : media.pause(); };
+const toggle = () => { if (!cur()) return; sync.act(); media.paused ? media.play().catch(fail) : media.pause(); };
 
 for (const m of [audio, video]) {
   m.addEventListener('ended', () => m === media && step(1, true));
   m.addEventListener('play', () => { misses = 0; paintState(); }); m.addEventListener('pause', paintState);
   m.addEventListener('timeupdate', () => m === media && paintTime());
   m.addEventListener('error', () => {
-    if (m !== media || !m.getAttribute('src')) return;
+    if (m !== media || !m.getAttribute('src') || sync.following) return;
     toast(`ما گدرت أشغّل «${cur()?.title}»`);
-    if (++misses < 4 && pos + 1 < queue.length) step(1);
+    if (++misses < 4 && pos + 1 < queue.length) step(1, true);
   });
 }
 if ('mediaSession' in navigator) {
-  const h = { play: toggle, pause: toggle, nexttrack: () => step(1), previoustrack: () => step(-1), seekto: e => { media.currentTime = e.seekTime; } };
+  const h = { play: toggle, pause: toggle, nexttrack: () => step(1), previoustrack: () => step(-1), seekto: e => { sync.act(); media.currentTime = e.seekTime; } };
   for (const k in h) try { navigator.mediaSession.setActionHandler(k, h[k]); } catch { /* غير مدعوم */ }
 }
 
@@ -221,6 +226,36 @@ function similarLocal(t) {
   }).filter(x => x[0] > 0).sort((p, q) => q[0] - p[0] || (q[1].plays || 0) - (p[1].plays || 0)).map(x => x[1]);
 }
 
+/* ================= ربط جهازين ================= */
+const SILENT = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+const shows = /^(library|liked|downloads|need|pl\/)/; let freshT, pairCode = '';
+const sync = createSync({
+  tracks, medias: [audio, video], media: () => media, cur, T, known, keyOf, norm, load, toast, fail,
+  get playlists() { return playlists; }, set playlists(v) { playlists = v; }, get queue() { return queue; }, set queue(v) { queue = v; }, get pos() { return pos; }, set pos(v) { pos = v; },
+  refresh() { clearTimeout(freshT); freshT = setTimeout(() => { sidebar(); if (shows.test(route) || route === 'home') go(true); else markRows(); paintPlayer(); }, 250); },
+  renamed(map) { queue = queue.map(x => map.get(x) || x); }, gotFile(id) { urls.delete(id); keepStorage(); markRows(); softRefresh(); paintLink(); },
+  unlockAsk: () => modal(`<div class="ask"><h2>الجهاز الثاني جاي يشغّل</h2><p>اضغط حتى يبدي الصوت هنا وياه.</p><div class="acts">${btn('unlock', 'play', 'ابدأ السماع سوا', '', 'pri')}</div></div>`), paint: () => paintLink(),
+});
+// الآيفون ما يسمح بالصوت إلا بعد ضغطة، فنستغل ضغطة الزر
+function unlockSound() {
+  for (const m of [audio, video]) if (m.paused) { const bare = !m.getAttribute('src'); if (bare && m === video) continue; if (bare) m.src = SILENT; m.muted = true; sync.hush(); m.play().then(() => { m.pause(); }).catch(() => {}).finally(() => { m.muted = false; if (bare && m.src.startsWith('data:')) m.removeAttribute('src'); }); }
+}
+function paintLink() {
+  document.body.classList.toggle('together', sync.on); for (const b of document.querySelectorAll('[data-act=tg]')) { b.classList.toggle('on', sync.on); b.setAttribute('aria-pressed', sync.on); }
+  const box = $('#linkbox'); if (box && !box.contains(document.activeElement?.closest?.('form'))) box.innerHTML = linkHTML();
+}
+function linkHTML() {
+  if (!sync.linked) return `<section class="set"><h2>هذا الجهاز الأول</h2><p>سوي رمز هنا، واكتبه بالجهاز الثاني.</p><div class="acts">${btn('link-make', 'duo', 'سوي رمز ربط', '', 'pri')}</div></section>
+    <section class="set"><h2>عندك رمز من الجهاز الأول؟</h2><form class="join" id="join"><input name="code" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" placeholder="ABCDE-FGHJK" aria-label="رمز الربط" required><button class="btn pri">اربط</button></form></section>`;
+  const on = sync.state === 'ready', g = sync.getting, n = sync.left;
+  return `${pairCode && !on ? `<section class="set"><h2>اكتب هذا الرمز بالجهاز الثاني</h2><p class="code" dir="ltr">${showCode(pairCode)}</p><p>افتح وتر بالجهاز الثاني، «الإعدادات»، وبعدها «ربط جهازين». لا تنطي الرمز لأحد ما تريده يشوف مكتبتك.</p></section>` : ''}
+    <section class="set"><h2><i class="dot${on ? ' on' : ''}"></i> ${on ? 'مربوط بالجهاز الثاني' : sync.state === 'denied' ? 'الرمز ما تطابق' : 'ينتظر الجهاز الثاني'}</h2><p>${on ? 'اللايكات والبلاي ليستات والأغاني تتحدث على الجهازين مباشرة.' : 'افتح وتر على الجهاز الثاني والإنترنت شغال. اللي تسويه هسه ينحفظ، وينتقل أول ما يتصلون.'}</p></section>
+    <section class="set"><h2>نسمع سوا</h2><p>نفس الأغنية بنفس اللحظة على الجهازين، وتتحكم من أي واحد منهم.</p><div class="acts">${btn('tg', 'play', sync.on ? 'وقف السماع سوا' : 'ابدأ السماع سوا', '', sync.on ? '' : 'pri')}</div>
+      ${sync.on ? `<p>إذا تسمع فرق بسيط، مثلاً ويه سماعة بلوتوث، عدّل هذا الجهاز:</p><div class="chips"><button class="chip" data-act="lag" data-id="-50">أخّره شوية</button><span class="lagv" dir="ltr">${sync.S.lag} ms</span><button class="chip" data-act="lag" data-id="50">قدّمه شوية</button></div>` : ''}</section>
+    <section class="set"><h2>ملفات الأغاني</h2><div class="chips"><button class="chip${sync.S.files ? ' on' : ''}" data-act="link-files">انقل ملفات الأغاني إلى هذا الجهاز</button></div>${on ? `<p>${g ? `جاي تنتقل «${esc(T(g.id)?.title || '')}» ${Math.round(g.p * 100)}%${n > 1 ? `، وباقي ${songs(n)}` : ''}` : n && !sync.S.files ? `${songs(n)} موجودة بالجهاز الثاني بس` : 'كل الملفات موجودة على هذا الجهاز.'}</p>` : ''}</section>
+    <section class="set"><h2>فك الربط</h2><p>مكتبتك تبقى على الجهازين، بس ما تتحدث سوا بعد.</p><div class="acts">${btn('link-off', 'close', 'فك الربط')}</div></section>`;
+}
+
 /* ================= تحميل ================= */
 const loading = new Map();
 async function download(id) {
@@ -259,7 +294,7 @@ async function addFiles(files, target) {
   const wanted = new Map(), byTitle = new Map(), have = new Set();
   for (const t of tracks.values()) {
     if (t.hasFile) have.add(keyOf(t));
-    else if (!t.stream) { wanted.set(keyOf(t), t); const n = norm(t.title); byTitle.set(n, byTitle.has(n) ? null : t); }
+    else if (!t.stream || t.preview) { wanted.set(keyOf(t), t); const n = norm(t.title); byTitle.set(n, byTitle.has(n) ? null : t); }
   }
   let added = 0, matched = 0, same = 0;
   for (const [i, f] of list.entries()) {
@@ -462,6 +497,7 @@ function setView(html) { view.innerHTML = html; for (const ul of view.querySelec
 const pageIds = () => lists.get($('[data-list]', view)?.dataset.list)?.ids || [];
 
 const pages = {
+  link() { setView(`<h1>ربط جهازين</h1><p class="lead">مكتبة وحدة للحاسوب والتلفون، بدون إيميل ولا كلمة سر.</p><div id="linkbox">${linkHTML()}</div>`); },
   async chart(c) {
     if (!src.CHARTS[c]) return go('home');
     const no = viewNo; setView(`<h1>${src.CHARTS[c]}</h1><p class="wait">جاي أجيب الترتيب…</p>`);
@@ -538,7 +574,7 @@ const pages = {
   },
   async settings() {
     const e = await navigator.storage?.estimate?.().catch(() => null) || {};
-    setView(`<h1>الإعدادات</h1><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${prefs.quality === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${prefs.quality === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
+    setView(`<h1>الإعدادات</h1><section class="set"><h2>الحاسوب والتلفون سوا</h2><p>${sync.state === 'ready' ? 'الجهازين مربوطين هسه.' : 'مكتبة وحدة على الجهازين، ونفس الأغنية بنفس اللحظة.'}</p><div class="acts"><a class="btn pri" href="#link">${ic('duo')} ربط جهازين</a></div></section><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${prefs.quality === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${prefs.quality === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
       <section class="set"><h2>لما تخلص القائمة</h2><div class="chips"><button class="chip${prefs.autoplay ? ' on' : ''}" data-act="autoplay">كمّل بأغاني من نفس النوع</button></div></section>
       <section class="set"><h2>مكتبتك</h2><p>انقل لايكاتك وبلاي ليستاتك بين أجهزتك بملف واحد. يقرأ أيضاً ملفات البيانات اللي تطلبها من حسابك بسبوتيفاي (JSON) وملفات CSV.</p><div class="acts">${btn('import', 'file', 'استورد مكتبة')}${btn('export', 'down', 'نسخة احتياطية')}</div></section>
       <section class="set"><h2>المساحة</h2><p>مستخدم ${mb(e.usage || 0)}${e.quota ? ` من ${mb(e.quota)} متاحة للبرنامج` : ''}.</p></section>
@@ -589,7 +625,7 @@ function menu(id, ctx) {
   modal(`<div class="mhead">${art(t)}<span class="tx"><b dir="auto">${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></span></div><div class="menu">
     ${playable(t) ? mi('play-next', 'queue', 'شغّلها بعد هاي', id) : ''}${mi('add-to', 'plus', 'أضف لبلاي ليست', id)}${mi('similar', 'spark', 'أغاني من نفس النوع', id)}
     ${!t.hasFile && t.download ? mi('download', 'down', 'تحميل', id) : ''}${!t.hasFile ? mi('attach', 'file', 'أضف ملفها من جهازي', id) + (t.stream ? '' : mi('find', 'search', 'دور عليها بالمصادر المفتوحة', id)) : ''}
-    ${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
+    ${!t.hasFile && (t.preview || !t.stream) ? mi('yt', 'video', 'اسمعها كاملة بيوتيوب', id) : ''}${t.preview && t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${ic('play')}<span>اسمعها كاملة بـApple Music</span></a>` : ''}${t.hasFile ? mi('save-file', 'down', 'احفظ الملف خارج البرنامج', id) : ''}${inLib ? mi('edit', 'list', 'تعديل الاسم والنوع', id) : ''}
     ${ctx?.startsWith('pl:') ? mi('from-pl', 'close', 'شيلها من هاي القائمة', id, `data-pl="${esc(ctx.slice(3))}"`) : ''}
     ${t.hasFile && t.source !== 'local' ? mi('drop-file', 'close', 'احذف الملف وخلي الاسم', id) : ''}${inLib ? mi('remove', 'close', 'احذفها من المكتبة', id) : ''}</div>`);
 }
@@ -620,6 +656,12 @@ const closeSheet = () => { document.body.classList.remove('sheet'); $('#sheet').
 const acts = {
   play: (id, el) => { if (id === cur()?.id) return toggle(); return playList(lists.get(el.closest('[data-list]')?.dataset.list)?.ids || [id], id); },
   'play-all': () => playList(pageIds()), 'shuffle-all': () => playList(pageIds(), null, { shuffle: true }), 'dl-all': () => downloadMany(pageIds()),
+  'link-make': async () => { pairCode = await sync.pair('a'); paintLink(); },
+  'link-off': () => confirmBox('تفك الربط؟', 'مكتبتك تبقى على الجهازين. إذا تريد تربطهم بعدين، تسوي رمز جديد.', 'فك الربط', async () => { pairCode = ''; await sync.unlink(); }),
+  'link-files': () => sync.setFiles(!sync.S.files), lag: d => sync.setLag(sync.S.lag + +d),
+  tg: () => { if (!sync.linked) { location.hash = 'link'; return toast('اربط الجهاز الثاني أول'); } if (sync.state !== 'ready') return toast('الجهاز الثاني مو متصل هسه. افتح وتر عليه.'); unlockSound(); const on = !sync.on; sync.setOn(on); toast(on ? 'الجهازين يسمعون سوا' : 'وقف السماع سوا'); },
+  unlock: () => { dlg.close(); media.play().catch(() => {}); sync.resume(); },
+  yt: id => { const t = T(id) || cur(); if (!t) return; if (dlg.open) dlg.close(); if (!media.paused) { sync.act(); media.pause(); } window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent(`${t.artist} ${t.title}`), '_blank', 'noopener'); },
   'retry-sug': () => { $('#sug').innerHTML = '<p class="wait">جاي أجيب أغاني…</p>'; return fillShelves(); },
   toggle, next: () => step(1), prev: () => step(-1), like, 'like-cur': () => cur() && like(cur().id), download: id => { dlg.close(); return download(id); },
   shuffle: () => { prefs.shuffle = !prefs.shuffle; if (prefs.shuffle && queue.length) { const c = queue[pos]; queue = [c, ...shuffled(queue.filter(x => x !== c))]; pos = 0; } paintState(); savePrefs(); toast(prefs.shuffle ? 'التشغيل العشوائي شغال' : 'رجع الترتيب العادي'); },
@@ -639,7 +681,7 @@ const acts = {
   'rename-pl': id => { const p = playlists.find(x => x.id === id); ask('اسم البلاي ليست', p.name, async v => { p.name = v; await db.put('playlists', p); refresh(); }); },
   'del-pl': id => { const p = playlists.find(x => x.id === id); confirmBox(`تحذف «${p.name}»؟`, 'الأغاني نفسها تبقى بمكتبتك.', 'حذف القائمة', async () => { await db.del('playlists', id); playlists = playlists.filter(x => x.id !== id); sidebar(); location.hash = 'library'; }); },
   'save-file': async id => { dlg.close(); const t = T(id), f = await db.get('files', id); if (f) saveAs(f.blob, `${t.artist ? t.artist + ' - ' : ''}${t.title}.${(t.format || 'mp3').toLowerCase()}`.replace(/[\\/:*?"<>|]/g, ' ')); },
-  'drop-file': async id => { dlg.close(); const t = tracks.get(id); t.hasFile = false; await db.write([{ store: 'files', del: id }, { store: 'tracks', put: t }]); refresh(); },
+  'drop-file': async id => { dlg.close(); const t = tracks.get(id); t.hasFile = false; t.dropped = true; await db.write([{ store: 'files', del: id }, { store: 'tracks', put: t }]); refresh(); },
   remove: id => { const t = tracks.get(id); confirmBox(`تحذف «${t.title}»؟`, t.hasFile ? 'ينحذف ملفها من البرنامج وتنشال من كل القوائم.' : 'تنشال من اللايكات ومن كل القوائم.', 'حذف', async () => {
     const ch = playlists.filter(p => p.trackIds.includes(id)); for (const p of ch) p.trackIds = p.trackIds.filter(x => x !== id);
     await db.write([{ store: 'tracks', del: id }, { store: 'files', del: id }, ...ch.map(put => ({ store: 'playlists', put }))]); tracks.delete(id); refresh();
@@ -650,9 +692,9 @@ const acts = {
   },
   stab: id => { searchTab = id; pages.search(); }, quality: async id => { prefs.quality = id; await savePrefs(); go(true); }, autoplay: async () => { prefs.autoplay = !prefs.autoplay; await savePrefs(); go(true); },
   queue: () => modal(`<h2>قائمة التشغيل</h2><ul class="menu">${queue.slice(pos, pos + 60).map((id, i) => mi('jump', i ? 'play' : 'vol', `<bdi>${esc(T(id)?.title)}</bdi>`, String(pos + i))).join('') || '<p class="hint">ماكو شي شغال</p>'}</ul>`),
-  jump: i => { dlg.close(); pos = +i; return load(true); },
+  jump: i => { dlg.close(); sync.act(); pos = +i; return load(true); },
   sleep: () => modal(`<h2>مؤقت النوم</h2><div class="menu">${[15, 30, 45, 60, 90].map(m => mi('sleep-in', 'moon', `بعد ${m} دقيقة`, String(m))).join('')}${sleepT ? mi('sleep-in', 'close', 'إلغاء المؤقت', '0') : ''}</div>`),
-  'sleep-in': m => { dlg.close(); clearTimeout(sleepT); sleepT = +m ? setTimeout(() => { media.pause(); sleepT = null; }, m * 60000) : null; toast(+m ? `يطفي بعد ${m} دقيقة` : 'انلغى المؤقت'); },
+  'sleep-in': m => { dlg.close(); clearTimeout(sleepT); sleepT = +m ? setTimeout(() => { sync.act(); media.pause(); sleepT = null; }, m * 60000) : null; toast(+m ? `يطفي بعد ${m} دقيقة` : 'انلغى المؤقت'); },
   full: () => (video.requestFullscreen || video.webkitEnterFullscreen)?.call(video),
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b) return; e.preventDefault(); Promise.resolve(acts[b.dataset.act]?.(b.dataset.id, b)).catch(fail); });
@@ -663,8 +705,9 @@ document.addEventListener('input', e => {
   if (e.target.matches('.seek input')) { seeking = true; if (media.paused) drawStrings(); }
   if (e.target.id === 'volume') { prefs.volume = media.volume = +e.target.value; savePrefs(); }
 });
+document.addEventListener('submit', async e => { if (e.target.id !== 'join') return; e.preventDefault(); const f = e.target, v = f.code.value; f.code.blur(); try { await sync.pair('b', v); pairCode = ''; paintLink(); } catch (x) { fail(x); } });
 document.addEventListener('change', e => {
-  if (e.target.matches('.seek input')) { seeking = false; if (len()) media.currentTime = e.target.value / 1000 * len(); }
+  if (e.target.matches('.seek input')) { seeking = false; sync.act(); if (len()) media.currentTime = e.target.value / 1000 * len(); }
   if (e.target.id === 'files') addFiles(e.target.files, e.target.dataset.target).catch(fail);
   if (e.target.id === 'imp') importLibrary([...e.target.files]).catch(e => fail(e instanceof SyntaxError ? new Error('الملف مو صالح') : e));
 });
@@ -684,7 +727,7 @@ document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterb
   try {
     const [t, p, m] = await Promise.all([db.all('tracks'), db.all('playlists'), db.all('meta')]);
     t.forEach(x => tracks.set(x.id, x)); playlists = p.sort((a, b) => b.createdAt - a.createdAt);
-    Object.assign(prefs, m.find(x => x.id === 'prefs')); const last = m.find(x => x.id === 'last');
+    Object.assign(prefs, m.find(x => x.id === 'prefs')); sync.init(t, playlists, m); const last = m.find(x => x.id === 'last');
     if (last && tracks.get(last.cur)) { queue = last.queue; pos = queue.indexOf(last.cur); paintPlayer(); if (tracks.get(last.cur).hasFile) { const f = await db.get('files', last.cur); if (f) { media = tracks.get(last.cur).kind === 'video' ? video : audio; curUrl = URL.createObjectURL(f.blob); media.src = curUrl; } } else if (cur().stream && navigator.onLine) media.src = curUrl = cur().stream; }
   } catch (e) { fail(new Error('المتصفح مانع حفظ البيانات. إذا جاي تستخدم وضع التخفي، افتح البرنامج بنافذة عادية.')); }
   $('#volume').value = media.volume = prefs.volume; sidebar(); paintState(); go();
