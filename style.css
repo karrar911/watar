@@ -22,8 +22,6 @@ h1{font-size:clamp(1.6rem,3.4vw,2.6rem);line-height:1.25;margin:0;text-wrap:bala
 .art i{font-style:normal;font-weight:700;opacity:.85}.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .hrt{background:linear-gradient(140deg,#a9c3da,#6f8ca8);color:var(--on)}.hrt svg{width:44%;height:44%;fill:currentColor}
 .quad{display:grid;grid-template-columns:1fr 1fr;border-radius:8px;overflow:hidden;flex:none;width:46px;height:46px}.quad .art{width:100%!important;height:100%!important;border-radius:0}
-.mix{display:flex;justify-content:space-evenly;aspect-ratio:1;width:100%;border-radius:14px;background:var(--a);overflow:hidden}
-.mix i{width:3px;background:var(--b);height:100%}.mix i:nth-child(2){width:6px}.mix i:nth-child(3){width:10px}.mix i:nth-child(4){width:16px}
 
 .hello{margin-bottom:20px}
 .quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
@@ -73,7 +71,6 @@ dialog{border:0;background:var(--bg2);color:var(--tx);border-radius:18px;padding
   .row{grid-template-columns:minmax(0,1fr) 40px 40px 36px;padding:4px 0}.al,.tag,.du,.no{display:none}.tiles{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}.quick{grid-template-columns:1fr 1fr}.quick a{grid-template-columns:minmax(0,1fr)}.quick a>:first-child{grid-row:auto}.head{gap:14px;align-items:start;flex-direction:column}#toast{bottom:170px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-.mix{filter:saturate(.45) brightness(.85)}
 #main,#pls{scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
 #player{background:var(--bg)}
 .shelf{display:flex;gap:12px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
@@ -92,3 +89,5 @@ dialog{border:0;background:var(--bg2);color:var(--tx);border-radius:18px;padding
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--line2)}.dot.on{background:#8fc7a0}.lagv{align-self:center;min-width:64px;text-align:center;color:var(--mut)}.lead{color:var(--mut)}
 [data-act=tg].on{color:var(--acc)}
 .full-yt{display:none;padding:6px 14px;font-size:.85rem}.is-preview .full-yt{display:inline-flex}
+.tops{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:4px 0;margin:14px 0}.tops::-webkit-scrollbar{display:none}.tops .chip{flex:none;text-decoration:none;color:inherit}.tops .chip.on{color:var(--on)}
+@media(min-width:801px){.tops{flex-wrap:wrap}}

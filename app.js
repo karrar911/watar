@@ -430,17 +430,16 @@ const head = (title, sub, ids, extra = '', pic = '') => `<header class="head">${
 const empty = (t, s, btn = '') => `<div class="empty"><b>${t}</b><p>${s}</p>${btn}</div>`;
 const btn = (act, icon, label, id = '', cls = '') => `<button class="btn ${cls}" data-act="${act}" data-id="${esc(id)}">${ic(icon)} ${label}</button>`;
 const tile = (href, pic, name, sub) => `<a class="tile" href="${href}">${pic}<b dir="auto">${esc(name)}</b><small dir="auto">${esc(sub)}</small></a>`;
-const mixPic = m => `<span class="mix" style="--a:${m.c[0]};--b:${m.c[1]}"><i></i><i></i><i></i><i></i></span>`;
 const plPic = p => { const four = p.trackIds.map(T).filter(t => t && cover(t)).slice(0, 4); return four.length === 4 ? `<span class="quad">${four.map(t => art(t)).join('')}</span>` : art(four[0] || { title: p.name, artist: p.id }, 'sq'); };
 
 /* ================= مقترحات الرئيسية ================= */
 const SHELVES = [
-  { name: 'كاملة من فنانين مستقلين', get: () => src.trending('', 30) },
-  { name: 'نغمات عربية', get: () => src.searchAudius('arabic', { limit: 30 }) },
-  { name: 'راب وهيب هوب', g: 'Hip-Hop/Rap' }, { name: 'إلكترونيك ورقص', g: 'Electronic' }, { name: 'بوب', g: 'Pop' },
-  { name: 'هدوء ودراسة', g: 'Lo-Fi' }, { name: 'روك', g: 'Rock' },
+  { name: 'بوب كاملة من فنانين مستقلين', g: 'Pop' }, { name: 'كاملة ورائجة من فنانين مستقلين', get: () => src.trending('', 30) },
+  { name: 'نغمات عربية كاملة', get: () => src.searchAudius('arabic', { limit: 30 }) },
 ];
-let shelfCache = null; const shelfKey = mine => 'v2:' + mine.join();
+const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
+const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
+let shelfCache = null; const shelfKey = mine => 'v3:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -452,9 +451,9 @@ function taste() {
 }
 // كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
 async function loadShelves(mine, onShelf) {
-  const want = [...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
+  const want = [topShelf('pop'), ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['rap', 'arabic', 'rnb', 'dance', 'electronic', 'rock', 'kpop', 'latin'].map(topShelf), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
-    if (s.chart) { const items = (await src.chart(s.chart)).items.slice(0, 25); got[i] = { name: s.name, chart: s.chart, items }; onShelf?.(got[i], i); return; }
+    if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 25) : (await src.chart(s.chart)).items.slice(0, 25); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
     const items = shuffled(r.filter(t => !seen.has(t.id) && t.duration > 60 && t.duration < 900)).slice(0, 14);
     if (items.length < 3) return;
@@ -466,8 +465,8 @@ async function loadShelves(mine, onShelf) {
 }
 const cardHTML = (t, i, rank) => `<div class="card"><button data-act="play" data-id="${esc(t.id)}" aria-label="تشغيل ${esc(t.title)}">${art(t, 'sq')}<span class="cp">${ic('play')}</span>${t.preview && !t.hasFile ? '<span class="pv">30 ثانية</span>' : ''}<b dir="auto">${rank ? `<bdi class="rk">${i + 1}.</bdi> ` : ''}${esc(t.title)}</b><small dir="auto">${esc(t.artist)}</small></button><button class="ib" data-act="menu" data-id="${esc(t.id)}" aria-label="خيارات ${esc(t.title)}">${ic('more')}</button></div>`;
 function shelfHTML(s) {
-  const items = s.chart ? preferMine(s.items) : s.items, key = 'L' + ++listNo; known(items); lists.set(key, { ids: items.map(t => t.id), shown: 0 });
-  return `<h2>${esc(s.name)}${s.chart ? ` <a class="all" href="#chart/${s.chart}">أول 50</a>` : ''}</h2><div class="shelf" data-list="${key}">${items.map((t, i) => cardHTML(T(t.id), i, s.chart)).join('')}</div>`;
+  const ranked = s.chart || s.top, items = ranked ? preferMine(s.items) : s.items, key = 'L' + ++listNo; known(items); lists.set(key, { ids: items.map(t => t.id), shown: 0 });
+  return `<h2>${esc(s.name)}${ranked ? ` <a class="all" href="#${s.top ? 'top/' + s.top : 'chart/' + s.chart}">${s.top ? 'شوف الـ100' : 'أول 50'}</a>` : ''}</h2><div class="shelf" data-list="${key}">${items.map((t, i) => cardHTML(T(t.id), i, ranked)).join('')}</div>`;
 }
 async function fillShelves() {
   const no = viewNo, box = $('#sug'), mine = taste(), here = () => no === viewNo && box?.isConnected;
@@ -515,8 +514,7 @@ const pages = {
       <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>
       ${recent.length ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
-      <section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
-      <h2>قوائم جاهزة حسب المزاج</h2><div class="tiles">${src.MIXES.map(m => tile('#mix/' + m.id, mixPic(m), m.name, 'تتجدد من فنانين مستقلين')).join('')}</div>
+      ${topChips()}<section id="sug" aria-label="مقترحات"><h2>مقترحة إلك</h2><p class="wait">جاي أجيب أغاني…</p></section>
       ${playlists.length ? `<h2>بلاي ليستاتك</h2><div class="tiles">${playlists.map(p => tile('#pl/' + p.id, plPic(p), p.name, songs(p.trackIds.length))).join('')}</div>` : ''}`);
     fillShelves();
   },
@@ -551,11 +549,13 @@ const pages = {
     setView(head(p.name, songs(a.length) + (p.by ? ` · ${esc(p.by)}` : ''), a.length, (a.some(t => t.download && !t.hasFile) ? btn('dl-all', 'down', 'حمّل الكل') : '') + btn('rename-pl', 'more', 'تغيير الاسم', id) + btn('del-pl', 'close', 'حذف', id), plPic(p)) +
       (a.length ? listHTML(a, 'pl:' + id) : empty('هاي القائمة فارغة', 'من أي أغنية اضغط النقاط الثلاث، وبعدها «أضف لبلاي ليست».', `<a class="btn pri" href="#search">${ic('search')} دور على أغاني</a>`)));
   },
-  async mix(id) {
-    const m = src.MIXES.find(x => x.id === id), no = viewNo; if (!m) return;
-    setView(head(m.name, 'جاي أجهز القائمة…', 0, '', mixPic(m)));
-    const a = known(await src.mixTracks(m)); if (no !== viewNo) return;
-    setView(head(m.name, songs(a.length) + ' من Audius', a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', m.name) + (a.some(t => t.download) ? btn('dl-all', 'down', 'حمّل المسموح') : ''), mixPic(m)) + listHTML(a));
+  async top(id) {
+    const t = src.TOPS.find(x => x.id === id) || src.TOPS[0], no = viewNo, name = 'أفضل 100 ' + t.name; setView(topChips(t.id) + `<h1>${name}</h1><p class="wait">جاي أجيب الأغاني…</p>`);
+    $('.tops .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    try {
+      const a = known(preferMine(await src.topSongs(t.id))); if (no !== viewNo) return;
+      const x = $('.tops').scrollLeft; setView(topChips(t.id) + head(name, `${songs(a.length)} حسب ترتيب iTunes`, a.length, btn('save-list', 'plus', 'احفظها كبلاي ليست', name)) + listHTML(a)); $('.tops').scrollLeft = x;
+    } catch { if (no === viewNo) setView(topChips(t.id) + `<h1>${name}</h1>` + empty('الأغاني ما وصلت', 'تأكد من الإنترنت وجرب مرة ثانية.')); }
   },
   async album(id) {
     const no = viewNo; setView('<p class="wait">جاي أفتح الألبوم…</p>');
@@ -586,7 +586,11 @@ let sCtl;
 async function runSearch() {
   const box = $('#res'); if (!box) return; sCtl?.abort(); const c = sCtl = new AbortController(), q = searchQ.trim();
   const show = h => { if (c.signal.aborted) return; box.innerHTML = h; for (const ul of box.querySelectorAll('[data-list]')) fill(ul); };
-  if (!q) return show(`<h2>تصفح حسب المزاج</h2><div class="tiles">${src.MIXES.map(m => tile('#mix/' + m.id, mixPic(m), m.name, '')).join('')}</div>`);
+  if (!q) {
+    show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<p class="wait">جاي أجيب الأغاني…</p>`);
+    try { const a = known(preferMine(await src.topSongs('pop'))); show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}<h2>بوب</h2>${listHTML(a)}`); } catch { show(`<h2>أفضل 100 حسب النوع</h2>${topChips()}`); }
+    return;
+  }
   const n = norm(q), mine = [...tracks.values()].filter(t => norm(`${t.title} ${t.artist} ${t.album}`).includes(n)).slice(0, searchTab === 'mine' ? 500 : 5);
   if (searchTab === 'mine') return show(mine.length ? listHTML(mine) : empty('ما لگيتها بمكتبتك', 'جرب تبويب «أغاني».'));
   const top = mine.length ? `<h2>بمكتبتك</h2>${listHTML(mine)}` : '';

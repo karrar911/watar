@@ -54,6 +54,30 @@ export async function chart(c) {
   }) };
 }
 
+/* ---------- أفضل 100 حسب النوع: ترتيب iTunes الرسمي ---------- */
+export const TOPS = [
+  { id: 'pop', name: 'بوب', g: 14 }, { id: 'rap', name: 'راب وهيب هوب', g: 18 }, { id: 'arabic', name: 'عربي', g: 1197 }, { id: 'rnb', name: 'آر أند بي', g: 15 },
+  { id: 'dance', name: 'دانس', g: 17 }, { id: 'electronic', name: 'إلكترونيك', g: 7 }, { id: 'rock', name: 'روك', g: 21 }, { id: 'kpop', name: 'كي بوب', g: 51 }, { id: 'latin', name: 'لاتيني', g: 12 },
+  { id: 'alt', name: 'ألتيرنتف', g: 20 }, { id: 'country', name: 'كانتري', g: 6 }, { id: 'soundtrack', name: 'أغاني أفلام', g: 16 }, { id: 'jazz', name: 'جاز', g: 11 }, { id: 'classical', name: 'كلاسيك', g: 5 },
+];
+const topTrack = x => {
+  const link = [].concat(x.link), pre = link.find(l => l.attributes?.['im:assetType'] === 'preview')?.attributes.href || '';
+  return { id: 'ap_' + x.id.attributes['im:id'], source: 'apple', kind: 'audio', preview: true, title: x['im:name'].label, artist: x['im:artist'].label, album: x['im:collection']?.['im:name']?.label || '',
+    genre: x.category?.attributes?.label || '', tags: [], duration: 30, artUrl: (x['im:image']?.at(-1)?.label || '').replace(/\d+x\d+bb\.\w+$/, '400x400bb.jpg'), stream: pre, download: '', page: link[0]?.attributes?.href || '' };
+};
+const store = async (c, g) => [].concat((await json(`https://itunes.apple.com/${c}/rss/topsongs/limit=100/genre=${g}/json`)).feed.entry || []).map(topTrack);
+const topMemo = new Map();
+// أمريكا أول، وإذا ما وصلت للعدد المطلوب نكمّل من دول ثانية بدون تكرار
+export async function topSongs(id, want = 100) {
+  const t = TOPS.find(x => x.id === id), m = topMemo.get(id); if (m && Date.now() - m.at < 18e5 && (m.full || m.list.length >= want)) return m.list.slice(0, want);
+  const list = [], ids = new Set(), names = new Set(), add = a => { for (const x of a) { const k = (x.title.replace(/\s*[([].*$/, '') + '|' + x.artist.split(/,|&/)[0]).toLowerCase().trim(); if (list.length < 100 && !ids.has(x.id) && !names.has(k)) { ids.add(x.id); names.add(k); list.push(x); } } };
+  let bad; try { add(await store('us', t.g)); } catch (e) { bad = e; }
+  const full = list.length < want;
+  if (full) for (const r of await Promise.allSettled(['gb', 'ca', 'au', 'de', 'fr'].map(c => store(c, t.g)))) if (r.status === 'fulfilled') add(r.value);
+  if (!list.length) throw bad || new Error('الترتيب ما وصل');
+  topMemo.set(id, { at: Date.now(), full, list }); return list.slice(0, want);
+}
+
 /* ---------- Internet Archive ---------- */
 const LICENSED = 'licenseurl:(*creativecommons* OR *publicdomain*)';
 const clean = q => q.replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').trim();
@@ -135,22 +159,6 @@ export async function fetchBlob(url, onProgress, expect = 0, signal) {
   return new Blob(parts, { type });
 }
 
-/* ---------- قوائم جاهزة حسب المزاج ---------- */
-export const MIXES = [
-  { id: 'lofi', name: 'هدوء ودراسة', genre: 'Lo-Fi', c: ['#38506b', '#d9a679'] },
-  { id: 'hiphop', name: 'راب وهيب هوب', genre: 'Hip-Hop/Rap', c: ['#5a2a3a', '#ee8f5b'] },
-  { id: 'electronic', name: 'إلكترونيك', genre: 'Electronic', c: ['#263a6e', '#c78be0'] },
-  { id: 'ambient', name: 'قبل النوم', genre: 'Ambient', c: ['#22324a', '#8fb6c9'] },
-  { id: 'arabic', name: 'نغمات عربية', query: 'arabic', c: ['#6b3a22', '#f0c36a'] },
-  { id: 'oud', name: 'عود', query: 'oud', c: ['#4b3320', '#d6945a'] },
-  { id: 'jazz', name: 'جاز', genre: 'Jazz', c: ['#3d2f55', '#e0b05c'] },
-  { id: 'classical', name: 'كلاسيك', genre: 'Classical', c: ['#46403a', '#e4d3b2'] },
-  { id: 'rock', name: 'روك', genre: 'Rock', c: ['#5b2424', '#e2b6a0'] },
-  { id: 'acoustic', name: 'گيتار وأكوستك', genre: 'Acoustic', c: ['#3f4a2c', '#dcc382'] },
-  { id: 'house', name: 'طاقة ورياضة', genre: 'House', c: ['#6a2148', '#ffa56b'] },
-  { id: 'world', name: 'حول العالم', genre: 'World', c: ['#1f4d4a', '#edb871'] },
-];
-export const mixTracks = m => m.genre ? trending(m.genre) : searchAudius(m.query);
 
 // اسم النوع بالملفات يختلف من مصدر لمصدر، فنقربه لأسماء Audius
 const GENRES = ['Electronic', 'Rock', 'Metal', 'Alternative', 'Hip-Hop/Rap', 'Experimental', 'Punk', 'Folk', 'Pop', 'Ambient', 'Soundtrack', 'World', 'Jazz', 'Acoustic', 'Funk', 'R&B/Soul', 'Devotional', 'Classical', 'Reggae', 'Country', 'Blues', 'Latin', 'Lo-Fi', 'Techno', 'Trap', 'House', 'Tech House', 'Deep House', 'Disco', 'Trance', 'Dubstep', 'Drum & Bass'];
