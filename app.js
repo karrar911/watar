@@ -496,7 +496,7 @@ const SHELVES = [
 ];
 const topShelf = id => ({ name: 'أفضل 100 ' + src.TOPS.find(x => x.id === id).name, top: id });
 const topChips = on => `<nav class="chips tops" aria-label="أفضل 100 حسب النوع">${src.TOPS.map(t => `<a class="chip${t.id === on ? ' on' : ''}" href="#top/${t.id}"${t.id === on ? ' aria-current="page"' : ''}>${t.name}</a>`).join('')}</nav>`;
-let shelfCache = null; const shelfKey = mine => 'v3:' + mine.join();
+let shelfCache = null; const shelfKey = mine => 'v4:' + mine.join();
 // إذا عندك ملف نفس الأغنية، نشغّل ملفك الكامل بدل المقطع
 function preferMine(items) {
   const own = new Map([...tracks.values()].filter(t => t.hasFile).map(t => [keyOf(t), t])); return items.map(t => own.get(keyOf(t)) || t);
@@ -508,7 +508,7 @@ function taste() {
 }
 // كل قسم يظهر أول ما يوصل، وآخر مقترحات تنحفظ حتى تطلع فوراً المرة الجاية
 async function loadShelves(mine, onShelf) {
-  const want = [topShelf('pop'), ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['rap', 'arabic', 'rnb', 'dance', 'electronic', 'rock', 'kpop', 'latin'].map(topShelf), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
+  const want = [topShelf('pop'), ...Object.keys(src.CHARTS).map(c => ({ name: src.CHARTS[c], chart: c })), ...['rap', 'country', 'arabic', 'rnb', 'dance', 'electronic', 'rock', 'kpop', 'latin'].map(topShelf), ...mine.map(g => ({ name: 'على ذوقك: ' + g, g })), ...SHELVES.filter(s => !mine.includes(s.g))], seen = new Set(), got = [];
   await Promise.allSettled(want.map(async (s, i) => {
     if (s.chart || s.top) { const items = s.top ? await src.topSongs(s.top, 25) : (await src.chart(s.chart)).items.slice(0, 25); got[i] = { ...s, items }; onShelf?.(got[i], i); return; }
     const r = await (s.get ? s.get() : src.trending(s.g, 30));
