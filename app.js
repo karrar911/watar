@@ -335,17 +335,24 @@ function linkHTML() {
 
 /* ================= تحميل ================= */
 const loading = new Map();
-async function download(id) {
+// بالتلفون نحمّل MP3 خفيف (أول شي 320) بدل الأصل اللي يوصل 70 ميگا، إلا إذا اخترت أعلى جودة بنفسك
+const quality = () => prefs.qSet || shell || !matchMedia('(pointer:coarse)').matches ? prefs.quality : 'small';
+const seen = () => new Promise(r => { if (!document.hidden) return r(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
+// إذا انقفلت الشاشة والتحميل انقطع، يعيد وحده لما ترجع
+async function fetchAgain(url, prog, size) {
+  for (let n = 0; ; n++) { let left = document.hidden; const f = () => { left = true; }; document.addEventListener('visibilitychange', f); try { return await src.fetchBlob(url, prog, size); } catch (e) { if (!left || n > 2) throw e; await seen(); prog(0); await new Promise(r => setTimeout(r, 800)); } finally { document.removeEventListener('visibilitychange', f); } }
+}
+async function download(id, many) {
   const t = T(id);
   if (!t || loading.has(id)) return;
   if (!t.download) return toast('صاحب هاي الأغنية ما سامح بتحميلها. تگدر تسمعها أونلاين.');
-  loading.set(id, 0); markRows();
+  loading.set(id, 0); markRows(); if (!many) toast(`جاي تتحمل «${t.title}»، خلي وتر مفتوح`);
   try {
-    const small = prefs.quality === 'small', url = small ? t.downloadSmall || t.download : t.download;
-    const prog = p => { loading.set(id, p); for (const e of document.querySelectorAll(`[data-row="${CSS.escape(id)}"] .dl`)) e.style.setProperty('--p', p); };
+    const small = quality() === 'small', url = small ? t.downloadSmall || t.download : t.download;
+    const prog = p => { loading.set(id, p); for (const e of document.querySelectorAll(`[data-row="${CSS.escape(id)}"] .dl`)) { e.style.setProperty('--p', p); e.dataset.p = Math.round(p * 100) + '%'; } };
     let blob;
-    try { blob = await src.fetchBlob(url, prog, small ? t.bytesSmall : t.bytes); }
-    catch (e) { if (!t.downloadSmall || t.downloadSmall === url) throw e; blob = await src.fetchBlob(t.downloadSmall, prog, t.bytesSmall); }
+    try { blob = await fetchAgain(url, prog, small ? t.bytesSmall : t.bytes); }
+    catch (e) { if (!t.downloadSmall || t.downloadSmall === url) throw e; blob = await fetchAgain(t.downloadSmall, prog, t.bytesSmall); }
     let pic = t.art;
     if (!pic && (t.artFetch || t.source === 'audius' && t.artUrl)) pic = await src.fetchBlob(t.artFetch || t.artUrl).catch(() => null);
     const m = blob.type.match(/flac|wav|ogg|mp4|mpeg|webm/)?.[0];
@@ -359,7 +366,7 @@ async function downloadMany(ids) {
   const list = ids.filter(id => { const t = T(id); return t && !t.hasFile && t.download; });
   if (!list.length) return toast('ماكو أغاني جديدة مسموح تحميلها بهاي القائمة');
   toast(`جاي أحمّل ${songs(list.length)}`);
-  for (const id of list) await download(id);
+  for (const id of list) await download(id, true);
 }
 let asked = false;
 async function keepStorage() { if (!asked) { asked = true; try { await navigator.storage?.persist?.(); } catch { /* اختياري */ } } }
@@ -681,7 +688,7 @@ const pages = {
   },
   async settings() {
     const e = await navigator.storage?.estimate?.().catch(() => null) || {};
-    setView(`<h1>الإعدادات</h1><section class="set"><h2>الحاسوب والتلفون سوا</h2><p>${sync.state === 'ready' ? 'الجهازين مربوطين هسه.' : 'مكتبة وحدة على الجهازين، ونفس الأغنية بنفس اللحظة.'}</p><div class="acts"><a class="btn pri" href="#link">${ic('duo')} ربط جهازين</a></div></section><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${prefs.quality === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${prefs.quality === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
+    setView(`<h1>الإعدادات</h1><section class="set"><h2>الحاسوب والتلفون سوا</h2><p>${sync.state === 'ready' ? 'الجهازين مربوطين هسه.' : 'مكتبة وحدة على الجهازين، ونفس الأغنية بنفس اللحظة.'}</p><div class="acts"><a class="btn pri" href="#link">${ic('duo')} ربط جهازين</a></div></section><section class="set"><h2>جودة التحميل</h2><div class="chips"><button class="chip${quality() === 'best' ? ' on' : ''}" data-act="quality" data-id="best">أعلى جودة موجودة (FLAC إذا متوفر)</button><button class="chip${quality() === 'small' ? ' on' : ''}" data-act="quality" data-id="small">ملفات أصغر (MP3)</button></div></section>
       <section class="set"><h2>لما تخلص القائمة</h2><div class="chips"><button class="chip${prefs.autoplay ? ' on' : ''}" data-act="autoplay">كمّل بأغاني من نفس النوع</button></div></section>
       <section class="set"><h2>الأغاني الكاملة</h2><p>وتر يدور على الفيديو الرسمي ويشغّله من مشغّل يوتيوب. إذا ما لگاه، تگدر تلصق رابطه. وإذا عندك مفتاح YouTube Data API مجاني، حطه هنا ويلگي أغاني أكثر وحده. المفتاح يبقى على هذا الجهاز.</p><form class="join" id="ytkey"><input name="key" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(prefs.ytKey)}" placeholder="مفتاح API (اختياري)" aria-label="مفتاح YouTube API"><button class="btn">احفظ</button></form></section>
       <section class="set"><h2>مكتبتك</h2><p>انقل لايكاتك وبلاي ليستاتك بين أجهزتك بملف واحد. يقرأ أيضاً ملفات البيانات اللي تطلبها من حسابك بسبوتيفاي (JSON) وملفات CSV.</p><div class="acts">${btn('import', 'file', 'استورد مكتبة')}${btn('export', 'down', 'نسخة احتياطية')}</div></section>
@@ -813,8 +820,9 @@ const acts = {
     const t = T(id); modal(`<div class="ask"><h2>الأغنية بالخلفية على الآيفون</h2><p>أغاني يوتيوب توگف لما تطلع من وتر أو تقفل الشاشة. هذا قيد من يوتيوب، ووتر ما يگدر يشيله. اللي يكمل بالخلفية هو الأغاني المحمّلة وملفاتك.</p><div class="acts">${btn('go-off', 'down', 'أغانيي المحمّلة', '', 'pri')}${t ? btn('attach', 'file', 'أضف ملف هاي الأغنية', id) + `<a class="btn" href="https://open.spotify.com/search/${encodeURIComponent(`${t.artist} ${t.title}`)}" target="_blank" rel="noopener">كمّلها بـSpotify</a>` : ''}<button class="btn" data-act="close">إغلاق</button></div></div>`);
   },
   nodl: id => {
-    const t = T(id); modal(`<div class="ask"><h2>«${esc(t.title)}» ما مسموح تحميلها</h2><p>${t.source === 'audius' ? 'صاحب الأغنية ما فتح التحميل.' : 'هاي من أغاني الشركات، تسمعها كاملة أونلاين.'} إذا عندك ملفها، ضيفه وتشتغل بدون إنترنت وبالخلفية.</p><div class="acts">${btn('attach', 'file', 'أضف ملفها', id, 'pri')}${t.page && t.source === 'apple' ? `<a class="btn" href="${esc(t.page)}" target="_blank" rel="noopener">صفحتها بـApple</a>` : ''}${btn('live-of', 'down', 'حفلات الفنان المسموح تحميلها', id)}<button class="btn" data-act="close">إغلاق</button></div></div>`);
+    const t = T(id); modal(`<div class="ask"><h2>«${esc(t.title)}» ما مسموح تحميلها</h2><p>${t.source === 'audius' ? 'صاحب الأغنية ما فتح التحميل.' : 'هاي من أغاني الشركات، تسمعها كاملة أونلاين.'} إذا عندك ملفها، ضيفه وتشتغل بدون إنترنت وبالخلفية.</p><div class="acts">${btn('attach', 'file', 'أضف ملفها', id, 'pri')}${t.page && t.source === 'apple' ? `<a class="btn" href="${esc(t.page)}" target="_blank" rel="noopener">صفحتها بـApple</a>` : ''}${btn('live-of', 'down', 'حفلات الفنان المسموح تحميلها', id)}${btn('free-songs', 'search', 'أغاني مسموح تحميلها', '')}<button class="btn" data-act="close">إغلاق</button></div></div>`);
   },
+  'free-songs': () => { dlg.close(); closeSheet(); searchTab = 'free'; searchQ = 'pop'; route === 'search' ? go() : location.hash = 'search'; },
   'live-of': id => { const t = T(id); dlg.close(); closeSheet(); searchTab = 'live'; freeSet = 'live'; searchQ = String(t.artist || '').split(/,|&|;/)[0].trim(); route === 'search' ? go() : location.hash = 'search'; },
   'go-artist': id => { dlg.close(); closeSheet(); location.hash = 'artist/' + encodeURIComponent(String(T(id).artist || '').split(/,|;/)[0].trim()); },
   'free-set': k => { freeSet = k; return runSearch(); },
@@ -849,7 +857,7 @@ const acts = {
     const t = tracks.get(id); modal(`<form class="ask"><h2>تعديل</h2>${[['title', 'الأغنية'], ['artist', 'الفنان'], ['album', 'الألبوم'], ['genre', 'النوع']].map(([k, n]) => `<label>${n}<input name="${k}" dir="auto" value="${esc(t[k])}" ${k === 'title' ? 'required' : ''} ${k === 'genre' ? 'list="gl"' : ''}></label>`).join('')}<datalist id="gl">${src.GENRE_LIST.map(g => `<option>${esc(g)}`).join('')}</datalist><div class="acts"><button class="btn pri">حفظ</button><button type="button" class="btn" data-act="close">إلغاء</button></div></form>`);
     const f = $('form', dlg); f.onsubmit = async e => { e.preventDefault(); for (const [k, v] of new FormData(f)) t[k] = v.trim(); await save(t); dlg.close(); refresh(); if (cur()?.id === id) paintPlayer(); };
   },
-  stab: id => { searchTab = id; pages.search(); }, quality: async id => { prefs.quality = id; await savePrefs(); go(true); }, autoplay: async () => { prefs.autoplay = !prefs.autoplay; await savePrefs(); go(true); },
+  stab: id => { searchTab = id; pages.search(); }, quality: async id => { prefs.qSet = true; prefs.quality = id; await savePrefs(); go(true); }, autoplay: async () => { prefs.autoplay = !prefs.autoplay; await savePrefs(); go(true); },
   queue: () => modal(`<h2>قائمة التشغيل</h2><ul class="menu">${queue.slice(pos, pos + 60).map((id, i) => mi('jump', i ? 'play' : 'vol', `<bdi>${esc(T(id)?.title)}</bdi>`, String(pos + i))).join('') || '<p class="hint">ماكو شي شغال</p>'}</ul>`),
   jump: i => { dlg.close(); sync.act(); pos = +i; return load(true); },
   sleep: () => modal(`<h2>مؤقت النوم</h2><div class="menu">${[15, 30, 45, 60, 90].map(m => mi('sleep-in', 'moon', `بعد ${m} دقيقة`, String(m))).join('')}${sleepT ? mi('sleep-in', 'close', 'إلغاء المؤقت', '0') : ''}</div>`),

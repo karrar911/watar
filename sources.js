@@ -21,7 +21,7 @@ const auTrack = t => ({
   download: t.is_downloadable && !t.is_download_gated && t.access?.download
     ? `${AU}/tracks/${t.id}/download?original=true&app_name=watar` : '',
   downloadSmall: t.is_downloadable && !t.is_download_gated && t.access?.download
-    ? `${AU}/tracks/${t.id}/download?app_name=watar` : '',
+    ? `${AU}/tracks/${t.id}/stream?app_name=watar` : '',
   format: (t.orig_filename?.match(/\.(\w{3,4})$/)?.[1] || 'mp3').toUpperCase(),
   license: t.license || '', page: t.permalink ? 'https://audius.co' + t.permalink : 'https://audius.co',
 });
