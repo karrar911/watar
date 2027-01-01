@@ -27,17 +27,43 @@ async function fromWikidata(t, norm) {
   }
   return out;
 }
+// فيديوات القوائم جاهزة بملف ويه البرنامج
+let packed;
+const fromPack = async (t, k, keyOf) => {
+  packed ||= fetch('videos.json').then(r => r.json()).then(a => { const m = new Map(); for (const [id, title, artist, v] of a) { m.set('ap_' + id, v); m.set(keyOf({ title, artist }), v); } return m; }).catch(() => (packed = null, new Map()));
+  const m = await packed; return [m.get(t.id) || m.get(k)].filter(Boolean);
+};
+// قناة الفنان الرسمية (برنامج الويندوز بس، لأن المتصفح ما يسمح يقرأ الخلاصة)
+const BAD = /\b(live|karaoke|teaser|trailer|behind|making|reaction|cover|interview|snippet|preview|tour|instrumental|remix|sped|slowed)\b/i, chans = new Map();
+async function channels(name, norm) {
+  const s = (await json(WD + 'action=query&list=search&srlimit=5&srsearch=' + encodeURIComponent(`"${name}" haswbstatement:P2397`))).query?.search || []; if (!s.length) return [];
+  const { entities } = await json(WD + 'action=wbgetentities&props=claims|labels|aliases&ids=' + s.map(x => x.title).join('|')), want = norm(name);
+  return s.map(x => entities[x.title]).filter(e => (e.claims.P106 || e.claims.P136) && [...Object.values(e.labels || {}), ...Object.values(e.aliases || {}).flat()].some(l => norm(l.value) === want)).flatMap(e => e.claims.P2397.filter(x => x.rank !== 'deprecated' && x.mainsnak.datavalue).map(x => x.mainsnak.datavalue.value)).slice(0, 3);
+}
+async function fromChannel(t, norm) {
+  const b = norm(bare(t.title)), out = []; if (!b) return out;
+  for (const name of String(t.artist || '').split(/,|;| & | x | feat\.? /i).map(x => x.replace(/"/g, '').trim()).filter(Boolean).slice(0, 2)) {
+    if (!chans.has(name)) chans.set(name, channels(name, norm).then(c => Promise.all(c.map(id => json('feed/' + id)))).then(a => a.flat()).catch(e => { chans.delete(name); throw e; }));
+    for (const [v, title] of await chans.get(name)) {
+      const parts = title.split(/\s[-–—|:]\s|[-–—|]/).map(norm); if (!parts.some(x => x === b || x.startsWith(b + ' ')) && !(b.length > 6 && ` ${norm(title)} `.includes(` ${b} `))) continue;
+      const s = (BAD.test(title) && !BAD.test(t.title) ? -5 : 0) + (/official|music video|clip|كليب/i.test(title) ? 2 : 0) + parts.includes(b) + /audio|lyric|visuali/i.test(title); if (s >= 0) out.push([s, v]);
+    }
+    if (out.length) break;
+  }
+  return out.sort((a, b) => b[0] - a[0]).map(x => x[1]);
+}
 const fromKey = async (t, key) => (await json('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoCategoryId=10&maxResults=5&key=' + encodeURIComponent(key) + '&q=' + encodeURIComponent(`${t.artist} ${bare(t.title)} official`))).items.map(x => x.id.videoId).filter(Boolean);
 const busy = new Map();
-export function findVideo(t, { k, norm, key }) {
+export function findVideo(t, { k, norm, key, keyOf }) {
   const e = cache()[k]; if (e?.v.length) return Promise.resolve(e.v[0]);
   if (t.yt && !e?.bad?.includes(t.yt)) return Promise.resolve(t.yt);
-  if (e && (e.full || !key) && Date.now() - e.at < 2592e5) return Promise.resolve('');
+  if (e?.r === 2 && (e.full || !key) && Date.now() - e.at < 2592e5) return Promise.resolve('');
   if (!busy.has(k)) busy.set(k, (async () => {
     let v = [], failed = false; const good = a => a.filter(x => !e?.bad?.includes(x));
-    try { v = good(await fromWikidata(t, norm)); } catch { failed = true; }
+    if (keyOf) v = good(await fromPack(t, k, keyOf));
+    for (const f of [fromWikidata, ...window.chrome?.webview ? [fromChannel] : []]) if (!v.length) try { v = good(await f(t, norm)); } catch { failed = true; }
     if (!v.length && key) try { v = good(await fromKey(t, key)); } catch (x) { failed = true; console.warn('yt key', x.message); }
-    if (v.length || !failed) keep(k, { v: [...new Set(v)].slice(0, 5), bad: e?.bad, page: e?.page, full: !!key, at: Date.now() });
+    if (v.length || !failed) keep(k, { v: [...new Set(v)].slice(0, 5), r: 2, bad: e?.bad, page: e?.page, full: !!key, at: Date.now() });
     return v[0] || '';
   })().finally(() => busy.delete(k)));
   return busy.get(k);

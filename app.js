@@ -104,7 +104,7 @@ function needFile(id) {
 }
 const shell = window.chrome?.webview;   // برنامج الويندوز: يگدر يفتح يوتيوب نفسه بلوحة داخله
 let autoLoad = false, pickFor = '';
-const lookup = t => findVideo(t, { k: keyOf(t), norm, key: prefs.ytKey });
+const lookup = t => findVideo(t, { k: keyOf(t), norm, key: prefs.ytKey, keyOf });
 async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
   const t = cur(), no = ++loadNo, clip = prefs.mode === 'clip' && t?.hasFile && t.kind !== 'video';
   if (!t) return;
@@ -122,7 +122,9 @@ async function load(autoplay, quiet, { yt, at = 0, auto = false } = {}) {
     if (no !== loadNo) return;
     if (f) url = URL.createObjectURL(f.blob); else { t.hasFile = false; save(t); }
   }
-  if (!vid && !t.hasFile && shell && !auto && !quiet && yt === undefined && pageOnly(keyOf(t))) { media.removeAttribute('src'); media.load(); paintPlayer(); markRows(); return shell.postMessage('yt-watch|' + pageOnly(keyOf(t))); }
+  if (!vid && !t.hasFile && shell && !auto && !quiet && yt === undefined && pageOnly(keyOf(t))) { media.removeAttribute('src'); media.load(); document.body.classList.remove('is-tube', 'is-video', 'is-preview'); paintPlayer(); markRows(); paintTime(); return shell.postMessage('yt-watch|' + pageOnly(keyOf(t))); }
+  // بالحاسوب: بدل مقطع 30 ثانية نفتح البحث داخل وتر، ضغطة وحدة وتنحفظ
+  if (!vid && !url && tubeable(t) && shell && navigator.onLine && !auto && !quiet && autoplay && yt === undefined) { media.removeAttribute('src'); media.load(); document.body.classList.remove('is-tube', 'is-video', 'is-preview'); paintPlayer(); markRows(); paintTime(); pickFor = t.id; return shell.postMessage('yt-search|' + `${t.artist} ${t.title}`); }
   if (!vid) url ||= navigator.onLine ? t.stream : '';
   if (!url && !vid) {
     paintPlayer(); markRows(); if (quiet) return;
@@ -728,7 +730,9 @@ async function useVideo(t, v) {
   remember(keyOf(t), v); t.yt = v; if (tracks.has(t.id)) await save(t); sync.act();
   if (cur()?.id !== t.id) { queue.splice(pos + 1, 0, t.id); pos++; } return load(true, false, { yt: v });
 }
-shell?.addEventListener('message', e => { const v = String(e.data).match(/^yt-pick\|([\w-]{11})$/)?.[1], t = T(pickFor); if (v && t) useVideo(t, v).catch(fail); });
+shell?.addEventListener('message', e => {
+  if (e.data === 'yt-closed|') { if (cur()?.id === pickFor && cur().preview && !media.getAttribute('src')) load(true, false, { yt: '' }); return; }
+  const v = String(e.data).match(/^yt-pick\|([\w-]{11})$/)?.[1], t = T(pickFor); if (v && t) useVideo(t, v).catch(fail); });
 
 const liveHTML = a => `<div class="tiles">${a.map(x => tile('#album/' + encodeURIComponent(x.id), art(x, 'sq'), x.title, x.sub)).join('')}</div>`;
 
