@@ -341,6 +341,8 @@ const sync = createSync({
   get playlists() { return playlists; }, set playlists(v) { playlists = v; }, get queue() { return queue; }, set queue(v) { queue = v; }, get pos() { return pos; }, set pos(v) { pos = v; },
   refresh() { clearTimeout(freshT); freshT = setTimeout(() => { sidebar(); if (shows.test(route) || route === 'home') go(true); else markRows(); paintPlayer(); }, 250); },
   renamed(map) { queue = queue.map(x => map.get(x) || x); }, gotFile(id) { urls.delete(id); keepStorage(); markRows(); softRefresh(); paintLink(); },
+  // الجهاز الثاني دزلنا بلاي ليست وحدة بس: نخلي الرئيسية بسيطة أول مرة، وترجع من الإعدادات
+  lean() { if (prefs.leaned) return; prefs.leaned = true; prefs.hide = [...new Set([...prefs.hide, 'auto', 'stars', 'tops', 'hits', 'charts', 'free', 'live'])]; savePrefs(); refresh(); },
   unlockAsk: () => modal(`<div class="ask"><h2>الجهاز الثاني جاي يشغّل</h2><p>اضغط حتى يبدي الصوت هنا وياه.</p><div class="acts">${btn('unlock', 'play', 'ابدأ السماع سوا', '', 'pri')}</div></div>`), paint: () => paintLink(),
 });
 // الآيفون ما يسمح بالصوت إلا بعد ضغطة، فنستغل ضغطة الزر
@@ -351,8 +353,9 @@ function paintLink() {
   document.body.classList.toggle('together', sync.on); for (const b of document.querySelectorAll('[data-act=tg]')) { b.classList.toggle('on', sync.on); b.setAttribute('aria-pressed', sync.on); }
   const box = $('#linkbox'); if (box && !box.contains(document.activeElement?.closest?.('form'))) box.innerHTML = linkHTML();
 }
+const onlyHTML = () => { const p = playlists.find(x => x.id === sync.S.only); return `<section class="set"><h2>شنو ينتقل من هذا الجهاز؟</h2><p>${p ? `بس «<bdi>${esc(p.name)}</bdi>»، ${songs(p.trackIds.length)}. باقي المكتبة تبقى هنا.` : 'كل المكتبة.'} اختار قبل ما تربط.</p><div class="acts">${btn('link-pick', 'list', 'غيّر')}</div></section>`; };
 function linkHTML() {
-  if (!sync.linked) return `<section class="set"><h2>هذا الجهاز الأول</h2><p>سوي رمز هنا، واكتبه بالجهاز الثاني.</p><div class="acts">${btn('link-make', 'duo', 'سوي رمز ربط', '', 'pri')}</div></section>
+  if (!sync.linked) return `<section class="set"><h2>هذا الجهاز الأول</h2><p>سوي رمز هنا، واكتبه بالجهاز الثاني.</p><div class="acts">${btn('link-make', 'duo', 'سوي رمز ربط', '', 'pri')}</div></section>${playlists.length ? onlyHTML() : ''}
     <section class="set"><h2>عندك رمز من الجهاز الأول؟</h2><form class="join" id="join"><input name="code" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" placeholder="ABCDE-FGHJK" aria-label="رمز الربط" required><button class="btn pri">اربط</button></form></section>`;
   const on = sync.state === 'ready', g = sync.getting, n = sync.left;
   return `${pairCode && !on ? `<section class="set"><h2>اكتب هذا الرمز بالجهاز الثاني</h2><p class="code" dir="ltr">${showCode(pairCode)}</p><p>افتح وتر بالجهاز الثاني، «الإعدادات»، وبعدها «ربط جهازين». لا تنطي الرمز لأحد ما تريده يشوف مكتبتك.</p></section>` : ''}
@@ -360,7 +363,7 @@ function linkHTML() {
     <section class="set"><h2>نسمع سوا</h2><p>نفس الأغنية بنفس اللحظة على الجهازين، وتتحكم من أي واحد منهم.</p><div class="acts">${btn('tg', 'play', sync.on ? 'وقف السماع سوا' : 'ابدأ السماع سوا', '', sync.on ? '' : 'pri')}</div>
       ${sync.on ? `<p>إذا تسمع فرق بسيط، مثلاً ويه سماعة بلوتوث، عدّل هذا الجهاز:</p><div class="chips"><button class="chip" data-act="lag" data-id="-50">أخّره شوية</button><span class="lagv" dir="ltr">${sync.S.lag} ms</span><button class="chip" data-act="lag" data-id="50">قدّمه شوية</button></div>` : ''}</section>
     <section class="set"><h2>ملفات الأغاني</h2><div class="chips"><button class="chip${sync.S.files ? ' on' : ''}" data-act="link-files">انقل ملفات الأغاني إلى هذا الجهاز</button></div>${on ? `<p>${g ? `جاي تنتقل «${esc(T(g.id)?.title || '')}» ${Math.round(g.p * 100)}%${n > 1 ? `، وباقي ${songs(n)}` : ''}` : n && !sync.S.files ? `${songs(n)} موجودة بالجهاز الثاني بس` : 'كل الملفات موجودة على هذا الجهاز.'}</p>` : ''}</section>
-    <section class="set"><h2>فك الربط</h2><p>مكتبتك تبقى على الجهازين، بس ما تتحدث سوا بعد.</p><div class="acts">${btn('link-off', 'close', 'فك الربط')}</div></section>`;
+    ${playlists.length ? onlyHTML() : ''}<section class="set"><h2>فك الربط</h2><p>مكتبتك تبقى على الجهازين، بس ما تتحدث سوا بعد.</p><div class="acts">${btn('link-off', 'close', 'فك الربط')}</div></section>`;
 }
 
 /* ================= تحميل ================= */
@@ -725,7 +728,7 @@ const pages = {
     const files = [...tracks.values()].filter(t => t.hasFile).length, h = new Date().getHours();
     setView(`<h1 class="hello">${h < 5 ? 'سهرة حلوة' : h < 12 ? 'صباح الخير' : h < 18 ? 'مساء النور' : 'مساء الخير'}</h1>
       ${tracks.size ? '' : empty('مكتبتك فارغة بعدها', 'ضيف أغاني من جهازك، أو استورد مكتبتك، أو دور على أغنية جديدة.', btn('add-files', 'plus', 'أضف ملفات', '', 'pri') + btn('import', 'file', 'استورد مكتبة'))}
-      ${!shown('quick') ? '' : `<div class="quick"><a href="#famous"><span class="qi">${ic('spark')}</span><b>كل أغاني المشاهير</b><small>بوب وراب وعربي وأكثر</small></a><a href="#liked"><span class="qi">${ic('heart')}</span><b>الأغاني اللي عجبتني</b><small>${songs(liked().length)}</small></a>
+      ${!shown('quick') ? '' : `<div class="quick">${shown('hits') ? `<a href="#famous"><span class="qi">${ic('spark')}</span><b>كل أغاني المشاهير</b><small>بوب وراب وعربي وأكثر</small></a>` : ''}<a href="#liked"><span class="qi">${ic('heart')}</span><b>الأغاني اللي عجبتني</b><small>${songs(liked().length)}</small></a>
       <a href="#downloads"><span class="qi">${ic('down')}</span><b>تشتغل بدون إنترنت</b><small>${songs(files)}</small></a>
       ${playlists.slice(0, 4).map(p => `<a href="#pl/${p.id}">${plPic(p)}<b dir="auto">${esc(p.name)}</b><small>${songs(p.trackIds.length)}</small></a>`).join('')}</div>`}
       ${shown('auto') && tracks.size ? autoTiles() : ''}${recent.length && shown('recent') ? `<h2>سمعتها قبل شوية</h2>${listHTML(recent)}` : ''}
@@ -942,6 +945,8 @@ const acts = {
   'play-all': () => playList(pageIds()), 'shuffle-all': () => playList(pageIds(), null, { shuffle: true }), 'dl-all': () => downloadMany(pageIds()),
   'link-make': async () => { pairCode = await sync.pair('a'); paintLink(); },
   'link-off': () => confirmBox('تفك الربط؟', 'مكتبتك تبقى على الجهازين. إذا تريد تربطهم بعدين، تسوي رمز جديد.', 'فك الربط', async () => { pairCode = ''; await sync.unlink(); }),
+  'link-pick': () => modal(`<h2>شنو ينتقل من هذا الجهاز؟</h2><div class="menu">${mi('link-only', 'lib', 'كل المكتبة', '')}${playlists.map(p => mi('link-only', 'list', `<bdi>${esc(p.name)}</bdi>`, p.id)).join('')}</div>`),
+  'link-only': id => { dlg.close(); sync.setOnly(id || ''); paintLink(); },
   'link-files': () => sync.setFiles(!sync.S.files), lag: d => sync.setLag(sync.S.lag + +d),
   tg: () => { if (!sync.linked) { location.hash = 'link'; return toast('اربط الجهاز الثاني أول'); } if (sync.state !== 'ready') return toast('الجهاز الثاني مو متصل هسه. افتح وتر عليه.'); unlockSound(); const on = !sync.on; sync.setOn(on); toast(on ? 'الجهازين يسمعون سوا' : 'وقف السماع سوا'); },
   unlock: () => { dlg.close(); media.play().catch(() => {}); sync.resume(); },

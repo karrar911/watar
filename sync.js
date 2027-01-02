@@ -15,7 +15,11 @@ const randomId = id => /^(want|my)_/.test(id);
 export function createSync(c) {
   const shadow = new Map(), gone = new Map(), alias = new Map(), peerHave = new Set(), failed = new Set();
   let cfg = null, link = null, state = 'off', out = null, outT;
-  const S = { files: true, lag: 0 };
+  const S = { files: true, lag: 0, only: '' };
+  // إذا اخترت بلاي ليست وحدة، ينرسل للجهاز الثاني أغانيها بس
+  const only = () => { if (!S.only) return null; const id = alias.get(S.only) || S.only, p = c.playlists.find(x => x.id === id); return { p, t: new Set(p?.trackIds || []) }; };
+  const pickT = a => { const o = only(); return o ? a.filter(t => o.t.has(t.id)) : a; }, pickP = a => { const o = only(); return o ? a.filter(p => p === o.p || p.id === o.p?.id) : a; };
+  const fullMsg = () => ({ k: 'full', only: !!S.only, t: pickT([...c.tracks.values()]).map(wire), p: pickP(c.playlists).map(wire), g: Object.fromEntries(gone) });
 
   function init(tracks, playlists, meta) {
     for (const t of tracks) shadow.set('t:' + t.id, js(t)); for (const p of playlists) shadow.set('p:' + p.id, js(p));
@@ -39,8 +43,10 @@ export function createSync(c) {
   db.hooks.after = () => { clearTimeout(outT); outT = setTimeout(flush, 60); };
   function flush() {
     const o = out; out = null; if (!o || !link?.ready) return;   // مو مربوط هسه: المقارنة الكاملة تلحگها بعدين
-    if (o.t.size || o.p.size || Object.keys(o.g).length) link.send({ k: 'ch', t: [...o.t.values()].map(wire), p: [...o.p.values()].map(wire), g: o.g });
-    const h = [...o.have].filter(id => c.tracks.get(id)?.hasFile); if (h.length) link.send({ k: 'have', ids: h });
+    const P = pickP([...o.p.values()]), moved = S.only && P.length, T = moved ? pickT([...c.tracks.values()]) : pickT([...o.t.values()]);
+    if (T.length || P.length || Object.keys(o.g).length) link.send({ k: 'ch', t: T.map(wire), p: P.map(wire), g: o.g });
+    if (moved) return sayHave();
+    const h = pickT([...o.have].map(id => c.tracks.get(id)).filter(t => t?.hasFile)).map(t => t.id); if (h.length) link.send({ k: 'have', ids: h });
   }
 
   /* ---------- الدمج ---------- */
@@ -228,8 +234,8 @@ export function createSync(c) {
 
   /* ---------- الرسائل ---------- */
   async function onMessage(m) {
-    if (m.k === 'hi') { if (m.d !== await digest()) link.send({ k: 'full', t: [...c.tracks.values()].map(wire), p: c.playlists.map(wire), g: Object.fromEntries(gone) }); else sayHave(); if (G.on || m.on) { G.on = true; if (G.lead) publish(true); } c.paint(); }
-    else if (m.k === 'full') { await apply(m, true); sayHave(); c.toast('الجهازين مربوطين ومكتبتهم صارت وحدة'); }
+    if (m.k === 'hi') { if (m.d !== await digest()) link.send(fullMsg()); else sayHave(); if (G.on || m.on) { G.on = true; if (G.lead) publish(true); } c.paint(); }
+    else if (m.k === 'full') { await apply(m, true); if (S.only && alias.has(S.only)) { S.only = alias.get(S.only); saveS(); } if (m.only) c.lean(); sayHave(); c.toast('الجهازين مربوطين ومكتبتهم صارت وحدة'); }
     else if (m.k === 'ch') await apply(m, false);
     else if (m.k === 'have') { if (m.all) peerHave.clear(); for (const id of m.ids) { peerHave.add(alias.get(id) || id); failed.delete(id); } pump(); }
     else if (m.k === 'want') sendQ = sendQ.then(() => sendFile(alias.get(m.id) || m.id)).catch(e => console.warn('send', e));
@@ -238,7 +244,7 @@ export function createSync(c) {
     else if (m.k === 'rdy') G.onReady?.(m.n); else if (m.k === 'need') { if (!G.lead && c.cur() && !G.ref) { G.lead = true; G.n++; } publish(true); }
     else if (m.k === 'bye') { await unlink(false); c.toast('الجهاز الثاني فك الربط. مكتبتك باقية مثل ما هي.'); }
   }
-  const sayHave = () => link?.send({ k: 'have', all: true, ids: [...c.tracks.values()].filter(t => t.hasFile).map(t => t.id) });
+  const sayHave = () => link?.send({ k: 'have', all: true, ids: pickT([...c.tracks.values()]).filter(t => t.hasFile).map(t => t.id) });
   async function onLink(s) {
     state = s; if (s === 'ready') { get = null; link.send({ k: 'hi', d: await digest(), on: G.on }); } else if (s === 'lost') { get = null; for (const m of c.medias) m.playbackRate = 1; }
     c.paint();
@@ -257,6 +263,7 @@ export function createSync(c) {
     init, pair, unlink, act, begin, publish, live, setOn, S, saveS, hush,
     get following() { return live() && !G.lead; }, get on() { return G.on; }, get linked() { return !!cfg; }, get state() { return state; }, get role() { return cfg?.role; },
     get left() { return link?.ready ? missing().length : 0; }, get getting() { return get && { id: get.id, p: get.h ? get.n / (get.h.size + get.h.art) : 0 }; },
+    setOnly(id) { S.only = id; saveS(); if (link?.ready) { link.send(fullMsg()); sayHave(); } c.paint(); },
     setFiles(v) { S.files = v; failed.clear(); saveS(); pump(); c.paint(); }, setLag(v) { S.lag = Math.max(-500, Math.min(500, v)); saveS(); c.paint(); }, resume() { follow(true); },
     debug: () => ({ G: { on: G.on, lead: G.lead, n: G.n, ref: G.ref, seekLag: G.seekLag }, now: link?.now(), rtt: link?.rtt, t: media().currentTime, paused: media().paused, rate: media().playbackRate }),
   };
